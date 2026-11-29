@@ -42,3 +42,10 @@ Codexの実装・確認・公開は別セッションで順に行い、追加AI�
 再配置は既存のSTOPを置き、実行中0と未確定の週次stateがないことを確認する。installは同じrun.lockを取得し、実行中・未確定ではコピーを始めない。既存configの接続と追加設定を保持し、実行コピーのhash一致とplistの読戻し後にSTOPを外す。
 
 匿名の公開照合は識別可能なTokyoDateSpotsWeeklyのUser-Agentと、HTML/JSONに対応したAcceptを送る。ログイン・cookie・特別な認証を使わず、403などの取得失敗を0件成功にしない。
+
+
+## 2026-12-04からの再開確認
+
+11/27分は公開せず見送り、作業branchと検査証跡を保全した。稼働の事前確認は同じPythonで `weekly.py --preflight 2026-12-04` を使う。未確定週、枠、両origin mainの読み取り、CLI配置を調べ、収集・push・公開・設定書込みはしない。STOP中は `ready_to_start=false` になる。
+
+収集元の主モデル・canonicalModel・出力数と採用資料のハッシュは `collect/MODEL-AUDIT.json` に残す。実装者の申告だけでなく、Python、東京のブラウザ、本体のBiome・全体テスト・画像検査をコミット済みのHEADで実行し、`quality-receipt.json` に記録する。書込を必要とする検査をレビュー環境に要求しない。公開前の通常pre-push、両PRの必須CIとHEAD一致、指定merge、配備、本番全行照合までを既存の公開範囲で自動実行する。二つの配備は原子的ではなく、途中停止は `publish-progress.json` と公開先を照合してから復旧する。

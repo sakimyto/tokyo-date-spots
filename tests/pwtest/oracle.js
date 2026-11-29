@@ -31,7 +31,7 @@ function intervals(period = '', note = '') {
     } else if (tokens.length === 2) {
       const last = tokens[1];
       const between = part.slice(first.index + first[0].length, last.index).trim();
-      if (!['〜','～','~','・'].includes(between)) return null;
+      if (!['〜','～','~','・'].includes(between) || part.slice(last.index + last[0].length).trim()) return null;
       let endYear = Number(last[1] || year);
       const endMonth = Number(last[2] || first[2]);
       let end = dateNumber(endYear, endMonth, Number(last[3]));
@@ -48,11 +48,35 @@ function bounds(period = '', note = '') {
   return ranges ? [Math.min(...ranges.map(r=>r[0])), Math.max(...ranges.map(r=>r[1]))] : null;
 }
 
+function confirmedOpen(note = '', date) {
+  const day = Number(date.replaceAll('-', ''));
+  const weekday = '日月火水木金土'[new Date(date + 'T00:00:00Z').getUTCDay()];
+  const flags = /休[館園場業催演止み]|定休日|非開催|開催なし|除外日/;
+  const ending = /(?:休[館園場業催演止み]|非開催|開催なし)$/;
+  for (const text of note.split(/[。；;]/)) {
+    const line = text.trim();
+    if (!flags.test(line)) continue;
+    const condition = line.replace(ending, '').replace(/は$/, '');
+    if (condition === line) return false;
+    const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);
+    if (repeat) {if (repeat[1] === weekday) return false; continue;}
+    const [start, ...remaining] = condition.split('・');
+    const first = /^(?:(\d{4})年)?(\d{1,2})月(\d{1,2})日$/.exec(start);
+    if (!first || remaining.some(part => !/^\d{1,2}日$/.test(part))) return false;
+    try {
+      const year = Number(first[1] || date.slice(0, 4)), month = Number(first[2]);
+      if ([first[3], ...remaining.map(part => part.slice(0, -1))]
+        .map(day => dateNumber(year, month, Number(day))).includes(day)) return false;
+    } catch {return false;}
+  }
+  return true;
+}
+
 function phase(row, date) {
   const ranges = intervals(row.period, row.period_note);
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
-  if (ranges.some(([s,e])=>s<=now&&now<=e)) return 'now';
+  if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
   return now > Math.max(...ranges.map(r=>r[1])) ? 'ended' : 'soon';
 }
 

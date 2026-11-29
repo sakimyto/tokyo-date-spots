@@ -1,3 +1,4 @@
+const {runInNewContext} = require('node:vm');
 const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {bounds, phase, select} = require('./oracle');
@@ -56,4 +57,41 @@ test('分離会期・休催日・period_noteの単日境界', () => {
   const sunrise = {period:'2027年1月1日(金・祝) 5:30〜7:30',period_note:'1日のみ'};
   for (const [day,want] of [['2026-12-31','soon'],['2027-01-01','now'],['2027-01-02','ended']])
     assert.equal(phase(sunrise,day),want,day);
+});
+
+test('休業日の正例と反例を開催中判定で区別する', () => {
+  const period = '2026年12月29日〜2027年1月18日';
+  for (const [period_note, date, expected] of [
+    ['2027年1月1日・2日は休業。一部日時指定制', '2027-01-01', 'unknown'],
+    ['2027年1月1日・2日は休業。一部日時指定制', '2027-01-02', 'unknown'],
+    ['2027年1月1日・2日は休業。一部日時指定制', '2027-01-03', 'now'],
+    ['毎週月曜休館', '2027-01-04', 'unknown'],
+    ['毎週月曜休館', '2027-01-05', 'now'],
+    ['月曜休館（祝日は翌平日）', '2027-01-05', 'unknown'],
+    ['12月31日・1月1日は休業', '2027-01-05', 'unknown'],
+    ['2月30日は休業', '2027-01-05', 'unknown'],
+    ['日により営業時間変更の場合あり', '2027-01-05', 'now'],
+    ['毎週月曜休館', '2026-12-28', 'soon'],
+    ['毎週月曜休館', '2027-01-19', 'ended'],
+  ]) assert.equal(phase({period, period_note}, date), expected, period_note + ' / ' + date);
+});
+
+test('公開テンプレートの休業日ガードを無効にすると閉業日に開催中になる', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const actual = tpl.slice(tpl.indexOf('function opensOn('), tpl.indexOf('function isSoon('));
+  const prefix = 'const active={period_note:"毎週月曜休館", _rs:[[new Date(2026,10,28),new Date(2026,11,4)]]};';
+  const call = 'isNow(active, new Date(2026,10,30,12))';
+  const guard = '&&opensOn(d.period_note,t)';
+  assert.match(actual, /opensOn\(d\.period_note,t\)/);
+  assert.equal(runInNewContext(actual + prefix + call), false);
+  assert.equal(runInNewContext(actual + prefix + 'isNow(active,new Date(2026,11,1,12))'), true);
+  assert.equal(runInNewContext(actual.replace(guard, '') + prefix + call), true);
+});
+
+test('未対応の会期末尾条件を開催中にも終了にも使わない', () => {
+  const period = '2026年11月1日〜2026年11月29日 月曜休館';
+  for (const date of ['2026-11-06', '2026-11-30'])
+    assert.equal(phase({period, period_note:''}, date), 'permanent');
 });
