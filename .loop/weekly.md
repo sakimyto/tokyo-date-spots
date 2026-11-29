@@ -14,3 +14,10 @@ Codexの実装セッションは元データの採用判断を変えず、両rep
 STOPがあれば新しい工程を開始しない。認証不足・検査失敗・入力不足・レビューの指摘・timeoutでは結果をRESULT.mdへ残して止まる。各CLIのtimeoutは停止のための実装上限であり、トークン予算ではない。途中中断のpendingは適用結果不明として残す。次回も無条件に送信し直さず、git/PR/CI/本番のreceiptで照合してから親担当が`--resume YYYY-MM-DD`を実行する。認証・新しい権限・課金・force・rebase・hook省略・秘密情報・既存routineの操作へ迂回しない。
 
 結果はRESULT.mdだけに短く記録し、Slack・メール等の経路を作らない。必要な学びは`automation/learnings.md`のUNVERIFIEDへ証拠付きで残し、1回の失敗からglobal ruleを追加しない。導入・停止・復旧・検証方法は`automation/README.md`に置く。
+
+
+## 再開後の不変条件（2026-12-04から）
+
+- CAPACITY: 収集を始める前に、両リポジトリの当週専用worktreeを確保する。同用途のcleanなworktreeは再利用し、他用途・上限到達を上書きで解決しない。
+- EVIDENCE: 収集CLIから実際に返った主モデル、canonicalModel、正のoutputTokensを採用データのSHA-256と結び、必要最小限のローカル証跡を保存する。実装のready申告とは別に、固定コマンドの実終了コードと対象の両HEADを確認する。検査出力は必要な要約・ハッシュだけ残す。
+- RELEASE: 収集・両HEADの検査・独立レビューがそろった場合のみ、既存の通常push、必須CI、指定merge、配備、全件HTTP照合まで自動で行う。サイトの重いbuild・ブラウザ・反例検査は通常pre-pushで必須。レビュー不承認や公開の成否不明は自動再送しない。公開成功または変更なしのあとに、cleanな当週worktreeだけを取り外し、branchは残す。

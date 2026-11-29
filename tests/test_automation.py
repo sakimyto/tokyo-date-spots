@@ -32,6 +32,7 @@ class AutomationTests(unittest.TestCase):
         self.config = {'scratch_root': str(self.root / 'scratch')}
         shutil.copytree(ROOT / 'automation/prompts', self.root / 'prompts')
         self.prepare = patch.object(weekly, 'prepare_worktree', return_value=ROOT).start()
+        self.site = patch.object(weekly, 'prepare_site_worktree', create=True, return_value=ROOT).start()
         self.head = patch.object(weekly, 'head', return_value='test-head').start()
         self.clean = patch.object(weekly, 'clean', return_value=True).start()
         self.addCleanup(patch.stopall)
@@ -96,6 +97,14 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test'), self.valid_packet())
             self.assertEqual(command.call_args.args[0][2:4], ['--model', 'claude-opus-5-5'])
         self.assertEqual((self.root / 'collect/MODEL.txt').read_text(), 'claude-opus-5-5\n')
+        audit = json.loads((self.root / 'collect/MODEL-AUDIT.json').read_text())
+        self.assertEqual(audit['canonical_model'], 'claude-opus-5-5')
+        self.assertGreater(audit['output_tokens'], 0)
+        self.assertNotIn('modelUsage', audit)
+        weekly.validate_collection(self.root, weekly.head(ROOT))
+        (self.root / 'collect/REMOVE.json').write_text('[{}]')
+        with self.assertRaisesRegex(RuntimeError, '収集証跡'):
+            weekly.validate_collection(self.root, weekly.head(ROOT))
         for models, extra in [
             ({'claude-haiku-5-5': usage['claude-haiku-5-5']}, {}),
             (dict(reversed(list(usage.items()))), {}),
@@ -108,17 +117,103 @@ class AutomationTests(unittest.TestCase):
                     with self.assertRaisesRegex(RuntimeError, '実モデル'):
                         weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test')
 
+    def test_capacity_stops_before_collection(self):
+        self.site.side_effect = RuntimeError('追加worktree上限')
+        with patch.object(weekly, 'collect') as collect:
+            with self.assertRaisesRegex(RuntimeError, '上限'):
+                weekly.tick(self.root, self.config, DATE)
+            collect.assert_not_called()
+
+    def test_archive_never_update_same_week(self):
+        weekly.save(self.root / 'state.json', {'runs': {}, 'abandoned': {
+            DATE.isoformat(): {'status': 'needs-reconciliation', 'phase': 'review'}}})
+        with patch.object(weekly, 'collect') as collect:
+            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'abandoned')
+            self.assertEqual(weekly.tick(self.root, self.config, DATE, resume=True), 'abandoned')
+            collect.assert_not_called()
+
+    def test_quality_records_result_and_binds_both_heads(self):
+        impl = {'tokyo_head': 'test-head', 'site_head': 'test-head', 'site_worktree': str(ROOT)}
+        with patch.object(weekly, 'command', return_value='Tests  19 passed') as command:
+            receipt = weekly.run_quality(ROOT, ROOT, self.root, impl)
+        self.assertEqual(command.call_count, len(weekly.QUALITY_NAMES))
+        self.assertEqual(receipt['checks'][0]['exit_code'], 0)
+        weekly.validate_quality(self.root, impl, receipt)
+        with self.assertRaisesRegex(RuntimeError, '検査証跡'):
+            weekly.validate_quality(self.root, dict(impl, site_head='different'), receipt)
+
+    def test_approval_without_quality_or_mismatched_heads_never_publishes(self):
+        impl = dict(status='ready', summary='test', tokyo_head='t', site_head='s', site_worktree=str(ROOT))
+        review = dict(approved=True, findings=[], tokyo_head='wrong', site_head='s')
+        with (patch.object(weekly, 'collect', return_value=self.valid_packet()),
+              patch.object(weekly, 'validate_collection'), patch.object(weekly, 'validate_heads'),
+              patch.object(weekly, 'run_quality', side_effect=RuntimeError('検査ゲート:失敗')),
+              patch.object(weekly, 'codex', return_value=impl) as codex):
+            with self.assertRaisesRegex(RuntimeError, '検査ゲート'):
+                weekly.tick(self.root, self.config, DATE)
+            self.assertEqual([call.args[2] for call in codex.call_args_list], ['implement'])
+        with (patch.object(weekly, 'validate_collection'), patch.object(weekly, 'validate_heads'),
+              patch.object(weekly, 'run_quality', return_value={}), patch.object(weekly, 'validate_quality'),
+              patch.object(weekly, 'codex', return_value=review) as codex):
+            with self.assertRaisesRegex(RuntimeError, '独立確認'):
+                weekly.tick(self.root, self.config, DATE, resume=True)
+            self.assertEqual([call.args[2] for call in codex.call_args_list], ['review'])
+
     def test_unapproved_review_cannot_publish(self):
         implementation = dict(status='ready', summary='test', tokyo_head='t', site_head='s', site_worktree='test')
         review = dict(approved=False, findings=['failure'], tokyo_head='t', site_head='s')
         with (patch.object(weekly, 'collect', return_value=self.valid_packet()),
-              patch.object(weekly, 'validate_heads'),
+              patch.object(weekly, 'validate_heads'), patch.object(weekly, 'validate_collection'),
+              patch.object(weekly, 'run_quality', return_value={}), patch.object(weekly, 'validate_quality'),
               patch.object(weekly, 'codex', side_effect=[implementation, review]) as codex):
             with self.assertRaisesRegex(RuntimeError, '独立確認'):
                 weekly.tick(self.root, self.config, DATE)
             self.assertEqual(codex.call_count, 2)
         state = json.loads((self.root / 'state.json').read_text())
         self.assertEqual(state['runs'][DATE.isoformat()]['phase'], 'review')
+
+    def test_merged_receipt_cannot_substitute_repository_or_head(self):
+        implementation = {'tokyo_head': 'a'*40, 'site_head': 'b'*40}
+        result = dict(status='published', pages_match=True, site_match=True,
+                      tokyo_pr='https://github.com/sakimyto/tokyo-date-spots/pull/10',
+                      site_pr='https://github.com/nandarona-inc/sakimytocom/pull/20',
+                      tokyo_commit='c'*40, site_commit='d'*40)
+        replies = [
+            dict(merged=True, merge_commit_sha=result[f'{prefix}_commit'],
+                 head={'sha': implementation[f'{prefix}_head']}, base={'ref': 'main', 'repo': {'full_name': repo}})
+            for prefix, repo in [('tokyo', 'sakimyto/tokyo-date-spots'), ('site', 'nandarona-inc/sakimytocom')]
+        ]
+        with patch.object(weekly, 'command', side_effect=map(json.dumps, replies)):
+            weekly.validate_publish(ROOT, implementation, result)
+        for field, invalid in [('tokyo_pr', 'https://github.com/nandarona-inc/sakimytocom/pull/10'),
+                               ('pages_match', False), ('tokyo_commit', 'short')]:
+            with self.subTest(field=field), patch.object(weekly, 'command') as command:
+                with self.assertRaises(RuntimeError):
+                    weekly.validate_publish(ROOT, implementation, dict(result, **{field: invalid}))
+                command.assert_not_called()
+        replies[1]['head']['sha'] = 'e'*40
+        with patch.object(weekly, 'command', side_effect=map(json.dumps, replies)):
+            with self.assertRaisesRegex(RuntimeError, '承認HEAD'):
+                weekly.validate_publish(ROOT, implementation, result)
+
+    def test_approved_run_publishes_once_and_releases_weekly_slots(self):
+        impl = dict(status='ready', summary='test', tokyo_head='t', site_head='s', site_worktree=str(ROOT))
+        review = dict(approved=True, findings=[], tokyo_head='t', site_head='s')
+        receipt = dict(status='published', summary='test', tokyo_pr='T', site_pr='S')
+        with (patch.object(weekly, 'collect', return_value=self.valid_packet()),
+              patch.object(weekly, 'validate_collection'), patch.object(weekly, 'validate_heads'),
+              patch.object(weekly, 'run_quality', return_value={}), patch.object(weekly, 'validate_quality'),
+              patch.object(weekly, 'validate_publish') as remote,
+              patch.object(weekly, 'verify_public', return_value=30),
+              patch.object(weekly, 'cleanup_worktrees', return_value=[]) as cleanup,
+              patch.object(weekly, 'codex', side_effect=[impl, review, receipt]) as codex):
+            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'published')
+            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'duplicate')
+            self.assertEqual([call.args[2] for call in codex.call_args_list], ['implement','review','publish'])
+            remote.assert_called_once_with(ROOT, impl, receipt)
+            cleanup.assert_called_once_with(self.config, DATE)
+        state = json.loads((self.root / 'state.json').read_text())
+        self.assertEqual(state['runs'][DATE.isoformat()]['verified_rows'], 30)
 
     def test_publish_unknown_is_not_retried_on_resume(self):
         with patch.object(weekly, 'codex') as codex:

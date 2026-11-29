@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -47,10 +48,11 @@ def save(path, value):
     temporary.replace(path)
 
 
-def command(args, cwd, prompt=None, timeout=120, env=None):
+def command(args, cwd, prompt=None, timeout=120, env=None, checks=False):
     # その呼び出しが作ったprocess groupだけをtimeout時に閉じる。他作業へ触れない。
     with subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
-                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, start_new_session=True, env=env) as process:
+                          stdout=subprocess.PIPE, stderr=subprocess.STDOUT if checks else subprocess.DEVNULL,
+                          text=True, start_new_session=True, env=env) as process:
         try:
             output, _ = process.communicate(prompt, timeout=timeout)
         except subprocess.TimeoutExpired:
@@ -124,21 +126,82 @@ def verify_public(worktree):
     return len(expected)
 
 
-def prepare_worktree(config, date):
-    repo = Path(config['repo'])
-    worktree = Path.home() / '_pjsc/_wt' / ('tokyo-date-spots-weekly-' + date.strftime('%Y%m%d'))
-    branch = 'sakimyto/weekly-' + date.strftime('%Y%m%d')
+def validate_publish(worktree, implementation, result):
+    # The publisher's flags alone do not establish that GitHub merged the approved heads.
+    if result['status'] != 'published' or result['pages_match'] is not True or result['site_match'] is not True:
+        raise RuntimeError('公開結果を全て確認できなかった。receipt照合が必要')
+    for prefix, repository in (('tokyo', 'sakimyto/tokyo-date-spots'), ('site', 'nandarona-inc/sakimytocom')):
+        pr = re.fullmatch(r'https://github\.com/' + re.escape(repository) + r'/pull/([1-9]\d*)',
+                          result[prefix + '_pr'])
+        merge_sha = result[prefix + '_commit']
+        if not pr or not re.fullmatch('[0-9a-f]{40}', merge_sha):
+            raise RuntimeError('公開receiptのPR宛先またはmerge commitが不正')
+        pull = json.loads(command(['gh', 'api', f'repos/{repository}/pulls/{pr[1]}'], worktree))
+        if (pull.get('merged') is not True or pull.get('merge_commit_sha') != merge_sha
+                or pull.get('head', {}).get('sha') != implementation[prefix + '_head']
+                or pull.get('base', {}).get('ref') != 'main'
+                or pull.get('base', {}).get('repo', {}).get('full_name') != repository):
+            raise RuntimeError('GitHubの承認HEAD・merge・公開receiptが不一致')
+
+
+def checkout_target(date, site=False):
+    suffix = date.strftime('%Y%m%d')
+    prefix = 'sakimytocom-odekake-weekly-' if site else 'tokyo-date-spots-weekly-'
+    branch = 'sakimyto/odekake-weekly-' if site else 'sakimyto/weekly-'
+    return Path.home() / '_pjsc/_wt' / (prefix + suffix), branch + suffix
+
+
+def additional_worktrees(repo):
+    return sum(line.startswith('worktree ') for line in
+               command(['git', 'worktree', 'list', '--porcelain'], repo).splitlines()) - 1
+
+
+def prepare_checkout(repo, date, site=False):
+    worktree, branch = checkout_target(date, site)
     if worktree.exists():
         actual = command(['git', 'branch', '--show-current'], worktree)
-        if actual != branch or not clean(worktree):
+        def common(path):
+            return command(['git', 'rev-parse', '--path-format=absolute', '--git-common-dir'], path)
+        if actual != branch or common(worktree) != common(repo) or not clean(worktree):
             raise RuntimeError('既存worktreeが別用途またはdirty。自動上書きしない')
         return worktree
-    entries = command(['git', 'worktree', 'list', '--porcelain'], repo).splitlines()
-    if sum(line.startswith('worktree ') for line in entries) - 1 >= 5:
-        raise RuntimeError('追加worktree上限5本に到達')
+    if additional_worktrees(repo) >= 5:
+        raise RuntimeError(f'{"サイト" if site else "東京"}の追加worktree上限5本に到達')
     command(['git', 'fetch', 'origin', 'main'], repo)
-    command(['git', 'worktree', 'add', '-b', branch, str(worktree), 'origin/main'], repo)
+    existing = command(['git', 'for-each-ref', '--format=%(objectname)', f'refs/heads/{branch}'], repo)
+    if existing:
+        if existing != command(['git', 'rev-parse', 'origin/main'], repo):
+            raise RuntimeError('同名の作業branchに独自commitがある。上書きしない')
+        command(['git', 'worktree', 'add', str(worktree), branch], repo)
+    else:
+        command(['git', 'worktree', 'add', '-b', branch, str(worktree), 'origin/main'], repo)
+    if additional_worktrees(repo) > 5:
+        command(['git', 'worktree', 'remove', str(worktree)], repo)
+        raise RuntimeError('並行作業でworktree上限に到達。今回の枠だけ解放した')
     return worktree
+
+
+def prepare_worktree(config, date):
+    return prepare_checkout(Path(config['repo']), date)
+
+
+def prepare_site_worktree(config, date):
+    return prepare_checkout(Path(config['site_repo']), date, site=True)
+
+
+def cleanup_worktrees(config, date):
+    warnings = []
+    for key, is_site in (('repo', False), ('site_repo', True)):
+        path, branch = checkout_target(date, site=is_site)
+        if key not in config or not path.exists():
+            continue
+        try:
+            if command(['git', 'branch', '--show-current'], path) != branch or not clean(path):
+                raise RuntimeError('対象または状態が一致しない')
+            command(['git', 'worktree', 'remove', str(path)], Path(config[key]))
+        except (OSError, RuntimeError):
+            warnings.append(f'{path.name}: 自動片付け未完了。変更は保持')
+    return warnings
 
 
 def prompt(root, phase, values):
@@ -158,15 +221,17 @@ def collect(config, worktree, scratch, text):
                       '--output-format', 'json', '--json-schema', json.dumps(COLLECT_SCHEMA)],
                      worktree, text, timeout=3600)
     result = json.loads(output)
-    models = list(result.get('modelUsage', {}))
-    usage = result.get('modelUsage', {}).get(COLLECT_MODEL, {})
-    if (result.get('is_error') or not models or models[0] != COLLECT_MODEL
+    usages = result.get('modelUsage')
+    models = list(usages) if isinstance(usages, dict) else []
+    usage = usages.get(COLLECT_MODEL) if models else None
+    if (result.get('is_error') or not models or models[0] != COLLECT_MODEL or not isinstance(usage, dict)
             or result.get('model', COLLECT_MODEL) != COLLECT_MODEL
             or usage.get('canonicalModel') != COLLECT_MODEL or type(usage.get('outputTokens')) is not int
             or usage['outputTokens'] <= 0):
         raise RuntimeError('Claudeの実モデルが指定と一致しない、または収集失敗')
     packet = result.get('structured_output')
-    if not isinstance(packet, dict) or set(packet) != {'additions', 'removals', 'notes'} or not isinstance(packet['notes'], str):
+    if (not isinstance(packet, dict) or set(packet) != {'additions', 'removals', 'notes'}
+            or not isinstance(packet['notes'], str) or not all(isinstance(packet[key], list) for key in ('additions', 'removals'))):
         raise RuntimeError('収集の構造化出力が不正')
     folder = scratch / 'collect'
     folder.mkdir(exist_ok=True)
@@ -174,7 +239,77 @@ def collect(config, worktree, scratch, text):
     save(folder / 'REMOVE.json', packet['removals'])
     (folder / 'NOTES.md').write_text(packet['notes'] + '\n')
     (folder / 'MODEL.txt').write_text(models[0] + '\n')
+    save(folder / 'MODEL-AUDIT.json', {
+        'version': 1, 'source_head': head(worktree), 'first_model': models[0],
+        'canonical_model': usage['canonicalModel'], 'output_tokens': usage['outputTokens'],
+        'input_hashes': collection_hashes(folder),
+    })
     return packet
+
+
+def collection_hashes(folder):
+    return {name: hashlib.sha256((folder / name).read_bytes()).hexdigest() for name in
+            ('COLLECTED.json', 'REMOVE.json', 'NOTES.md', 'MODEL.txt')}
+
+
+def validate_collection(scratch, source_head):
+    folder = scratch / 'collect'
+    try:
+        audit = json.loads((folder / 'MODEL-AUDIT.json').read_text())
+        valid = (isinstance(audit, dict) and audit.get('version') == 1
+                 and audit.get('source_head') == source_head
+                 and audit.get('first_model') == audit.get('canonical_model') == COLLECT_MODEL
+                 and type(audit.get('output_tokens')) is int and audit['output_tokens'] > 0
+                 and audit.get('input_hashes') == collection_hashes(folder))
+    except (OSError, ValueError):
+        valid = False
+    if not valid:
+        raise RuntimeError('収集証跡がないか、主モデル・採用データが不一致')
+
+
+QUALITY_NAMES = ('tokyo-python', 'tokyo-browser', 'site-biome', 'site-unit', 'site-media')
+QUALITY_LINE = re.compile(r'^(?:Ran \d+ tests|OK$|.*(?:Test Files|Tests) *\d+ passed|Checked \d+ files|'
+                          r'\{"checks":\d+,|\{"brokenVariantsDetected":\[|\d+ spots)', re.I)
+
+
+def validate_quality(scratch, implementation, receipt):
+    try:
+        actual = json.loads((scratch / 'quality-receipt.json').read_text())
+        checks = actual['checks']
+        valid = (actual == receipt and actual['version'] == 1 and actual['tokyo_head'] == implementation['tokyo_head']
+                 and actual['site_head'] == implementation['site_head']
+                 and tuple(row['name'] for row in checks) == QUALITY_NAMES
+                 and all(type(row['exit_code']) is int and row['exit_code'] == 0
+                         and re.fullmatch(r'[a-f0-9]{64}', row['output_sha256']) for row in checks))
+    except (OSError, ValueError, KeyError, TypeError):
+        valid = False
+    if not valid:
+        raise RuntimeError('検査証跡がないか、検査セット・対象HEADが不一致')
+
+
+def run_quality(tokyo, site, scratch, implementation):
+    checks = (
+        (tokyo, [sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_*.py']),
+        (tokyo / 'tests/pwtest', ['corepack', 'pnpm', 'test']),
+        (site, ['bunx', '--no-install', 'biome', 'ci', '--max-diagnostics=20', '.']),
+        (site, ['bun', 'run', 'test', '--reporter=dot']),
+        (site, ['bun', 'scripts/verify-odekake-media.ts']),
+    )
+    result = {'version': 1, 'tokyo_head': implementation['tokyo_head'], 'site_head': implementation['site_head'], 'checks': []}
+    env = {**os.environ, 'PYTHONDONTWRITEBYTECODE': '1', 'TMPDIR': str(scratch), 'NO_COLOR': '1'}
+    for name, (cwd, args) in zip(QUALITY_NAMES, checks, strict=True):
+        try:
+            output = command(args, cwd, timeout=1800, env=env, checks=True)
+        except (OSError, RuntimeError) as error:
+            raise RuntimeError(f'検査ゲート: {name}: {error}') from None
+        excerpts = [line.strip() for line in output.splitlines()
+                    if len(line) <= 240 and QUALITY_LINE.search(line.strip())]
+        result['checks'].append({'name': name, 'exit_code': 0, 'output_sha256': hashlib.sha256(output.encode()).hexdigest(),
+                                 'output_summary': excerpts[-6:]})
+    if any(head(tree) != result[label + '_head'] or not clean(tree) for label, tree in (('tokyo', tokyo), ('site', site))):
+        raise RuntimeError('検査実行後のHEAD変更・未commit差分を検出')
+    save(scratch / 'quality-receipt.json', result)
+    return result
 
 
 def codex(config, root, phase, worktree, scratch, values, schema):
@@ -240,6 +375,8 @@ def tick(root, config, date, resume=False):
     state_path = root / 'state.json'
     state = json.loads(state_path.read_text()) if state_path.exists() else {'runs': {}, 'last_seen': None, 'last_fired_digest': None}
     key = date.isoformat()
+    if key in state.get('abandoned', {}):
+        return 'abandoned'
     previous = state['runs'].get(key)
     if previous and previous['status'] in ('published', 'no-change'):
         return 'duplicate'
@@ -265,9 +402,9 @@ def tick(root, config, date, resume=False):
             raise RuntimeError('公開の適用結果不明。PR/CI/本番のreceiptを親担当が確定するまで再送しない')
         phase('prepare')
         worktree = prepare_worktree(config, date)
+        site_worktree = prepare_site_worktree(config, date)
         values = {'date': key, 'worktree': worktree, 'scratch': scratch,
-                  'attempt': run['attempts'],
-                  'site_worktree': Path.home() / '_pjsc/_wt' / ('sakimytocom-odekake-weekly-' + date.strftime('%Y%m%d'))}
+                  'attempt': run['attempts'], 'site_worktree': site_worktree}
         if not previous or 'collection' not in run:
             phase('collect')
             before = head(worktree)
@@ -283,11 +420,14 @@ def tick(root, config, date, resume=False):
                 run.update(status='no-change', phase='done')
                 state['last_seen'] = key
                 save(state_path, state)
+                cleanup_worktrees(config, date)
                 (root / 'RESULT.md').write_text('変更なし\n')
                 return 'no-change'
             if not report['ready']:
                 raise RuntimeError(f'入力検査未通過（有効追加{len(report["accepted"])}件）。適用・pushしない')
             run['collection'] = {'accepted': len(report['accepted']), 'removals': len(report['removals'])}
+            run['collection_source_head'] = before
+        validate_collection(scratch, run['collection_source_head'])
         if 'implementation' not in run:
             phase('implement')
             implementation = codex(config, root, 'implement', worktree, scratch, values, IMPLEMENT_SCHEMA)
@@ -298,25 +438,36 @@ def tick(root, config, date, resume=False):
         implementation = run['implementation']
         values.update(implementation)
         validate_heads(worktree, implementation)
+        if 'quality' not in run:
+            phase('quality')
+            run['quality'] = run_quality(worktree, site_worktree, scratch, implementation)
+        validate_quality(scratch, implementation, run['quality'])
         if 'review' not in run:
             phase('review')
             review = codex(config, root, 'review', worktree, scratch, values, REVIEW_SCHEMA)
+            save(scratch / 'review-receipt.json', review)
             if review['approved'] is not True or review['findings'] != [] or any(review[k] != implementation[k] for k in ('tokyo_head', 'site_head')):
                 raise RuntimeError('独立確認が未承認、または対象HEAD不一致。公開しない')
             run['review'] = review
+        review = run['review']
+        if review.get('approved') is not True or review.get('findings') != [] or any(review.get(k) != implementation[k] for k in ('tokyo_head', 'site_head')):
+            raise RuntimeError('保存済みレビューの承認またはHEADが不一致。公開しない')
         validate_heads(worktree, implementation)
+        validate_collection(scratch, run['collection_source_head'])
+        validate_quality(scratch, implementation, run['quality'])
         phase('publish')
         result = codex(config, root, 'publish', worktree, scratch, values, PUBLISH_SCHEMA)
         run['receipt'] = result
         save(state_path, state)
-        if result['status'] != 'published' or result['pages_match'] is not True or result['site_match'] is not True:
-            raise RuntimeError('公開結果を全て確認できなかった。receipt照合が必要')
+        validate_publish(worktree, implementation, result)
         run['verified_rows'] = verify_public(worktree)
         run.update(status='published', phase='done', receipt=result)
         state['last_seen'] = key
         state['last_fired_digest'] = hashlib.sha256((implementation['tokyo_head'] + implementation['site_head']).encode()).hexdigest()
         save(state_path, state)
-        (root / 'RESULT.md').write_text(f'{key}：{result["summary"]}\n\n東京：{result["tokyo_pr"]}\nサイト：{result["site_pr"]}\n')
+        cleanup = cleanup_worktrees(config, date)
+        (root / 'RESULT.md').write_text(f'{key}：{result["summary"]}\n\n東京：{result["tokyo_pr"]}\nサイト：{result["site_pr"]}\n'
+                                        + ''.join(f'{line}\n' for line in cleanup))
         return 'published'
     except Exception as error:
         run.update(status='needs-reconciliation', reason=str(error), updated_at=dt.datetime.now(JST).isoformat())
@@ -325,18 +476,50 @@ def tick(root, config, date, resume=False):
         raise
 
 
+def preflight(root, config, date):
+    if date < FIRST or date.weekday() != 4:
+        raise RuntimeError('週次予定日ではない')
+    state_path = root / 'state.json'
+    state = json.loads(state_path.read_text()) if state_path.exists() else {'runs': {}}
+    target = date.isoformat()
+    if (target in state['runs'] or target in state.get('abandoned', {}) or
+            any(run.get('status') not in ('published', 'no-change') for run in state['runs'].values())):
+        raise RuntimeError('指定週は処理済み、または未確定の週がある')
+    slots = {}
+    for key, is_site in (('repo', False), ('site_repo', True)):
+        repo = Path(config[key])
+        path, branch = checkout_target(date, is_site)
+        count = additional_worktrees(repo)
+        if count >= 5 and not path.exists():
+            raise RuntimeError('新しい週のworktree枠がない')
+        if path.exists() and (not clean(path) or command(['git', 'branch', '--show-current'], path) != branch):
+            raise RuntimeError('予定のworktreeが別用途またはdirty')
+        command(['git', 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], repo)
+        slots[key] = count
+    for name in ('claude', 'codex', 'node', 'delegate'):
+        if not Path(config[name]).is_file():
+            raise RuntimeError(f'既存{name}の実行パスがない')
+    for tool in ('git', 'gh', 'bun', 'bunx', 'corepack'):
+        if shutil.which(tool) is None:
+            raise RuntimeError(f'{tool}が定期のPATHに見つからない')
+    return {'date': target, 'ready_to_start': not (root / 'STOP').exists(),
+            'additional_worktrees': slots, 'pending': 0, 'publication_executed': False}
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--state-dir', type=Path, default=DEFAULT)
     parser.add_argument('--dry-run', action='store_true')
-    parser.add_argument('--resume', type=dt.date.fromisoformat)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--resume', type=dt.date.fromisoformat)
+    mode.add_argument('--preflight', type=dt.date.fromisoformat)
     args = parser.parse_args()
     now = dt.datetime.now(JST)
     if args.dry_run:
         print(json.dumps({'label': 'com.sakimyto.tokyo-date-spots-weekly', 'first': '2026-11-20T09:05:00+09:00',
                           'run_at_load': False, 'state': str(args.state_dir)}, ensure_ascii=False))
         return 0
-    if not args.resume and (now.date() < FIRST or now.weekday() != 4 or now.time() < dt.time(9, 5)):
+    if not args.resume and not args.preflight and (now.date() < FIRST or now.weekday() != 4 or now.time() < dt.time(9, 5)):
         return 0
     root = args.state_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
@@ -346,7 +529,10 @@ def main():
         except BlockingIOError:
             return 0
         config = json.loads((root / 'config.json').read_text())
-        tick(root, config, args.resume or now.date(), bool(args.resume))
+        if args.preflight:
+            print(json.dumps(preflight(root, config, args.preflight), ensure_ascii=False))
+        else:
+            tick(root, config, args.resume or now.date(), bool(args.resume))
     return 0
 
 

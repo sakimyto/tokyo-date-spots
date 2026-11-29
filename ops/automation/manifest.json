@@ -2,8 +2,8 @@
   "version": 1,
   "timezone": "Asia/Tokyo",
   "handover": "docs/automation-handoff.md",
-  "observedAt": "2026-11-24T08:05:00+09:00",
-  "observedBy": "Claude Code（claude-opus-5-5、Orca worker、task_8353c31dc649）。読み取りのみ",
+  "observedAt": "2026-11-29T10:36:47+09:00",
+  "observedBy": "Codex（Mac実機の状態とlaunchdを確認）",
   "runnerKinds": {
     "launchd": "macOS の LaunchAgent（~/Library/LaunchAgents/<label>.plist）。",
     "orca": "Orca の automation（orca automations list / show）。",
@@ -42,8 +42,8 @@
         "current": "launchd",
         "registration": "com.sakimyto.tokyo-date-spots-weekly",
         "desiredStatus": "active",
-        "observedStatus": "2026-11-24 観測: 読み込み済み・not running・runs=2・last exit code 1。plist は install.py の定義どおり（Weekday=5・Hour=9・Minute=5・RunAtLoad=false・TZ=Asia/Tokyo）。runs=2 は 11/18 の手動 preflight（exit 0）と 11/20 の定時の回と推定（未確認）。",
-        "lastRunEvidence": "2026-11-20 09:05 の初回が implement の工程で停止。state.json は runs[\"2026-11-20\"] = needs-reconciliation・phase implement・collection accepted 34 / removals 29。Codex の会話 01a1f650-71d9-76b0-84d1-ad495c892920 が usage_limit_exceeded（limit premium、解除予定 2026-11-23 13:42）で turn を始めずに終わった。最後に公開まで成功した週次は 2026-11-13（手動の移管作業、PR #3〜#6）。自動の回の成功はまだない。"
+        "observedStatus": "11/27分見送りを反映。Mac launchdは金曜09:05 JSTの登録を維持。再開準備中はSTOP、配置後に次回12/4のpreflightを確認。",
+        "lastRunEvidence": "11/27は収集38件・終了64件と両worktreeの検査まで実行したが、独立レビュー停止で未公開。本人の決定で見送り、両branchと証跡を保全。"
       },
       "inputs": [
         "origin/main の spots.json（採用済みデータ）",
@@ -70,9 +70,14 @@
       "humanDecisions": [
         "11/20 の回は 2026-11-24 に本人が見送りを決め（Orca item 36）、同日 08:41 JST に state.json の行を abandoned へ移した。未確定の行は0件。docs/automation-handoff.md の「11/20 の回の扱い」。",
         "Orca へ移すか launchd に残すか。本人方針は Orca へ移す。外側が決まった手順のスクリプトなので、Orca に移しても AI の会話が1つ増えるだけで、Codex の利用枠に依存する失敗の形は変わらない。",
-        "旧 Grok routine 9-05-bot（sakimemo AL-146）の停止は 2026-11-13 の依頼元報告だけで、この Mac から実設定を確かめられない。"
+        "旧 Grok routine 9-05-bot（sakimemo AL-146）の停止は 2026-11-13 の依頼元報告だけで、この Mac から実設定を確かめられない。",
+        "11/27分は本人の決定で見送り、12/4から再開。公開は既存承認の範囲で、検査後にPR・必須CI・merge・配備照合まで自動実行する。"
       ],
-      "ledgerIds": ["AL-366", "AL-146", "DUP-47"],
+      "ledgerIds": [
+        "AL-366",
+        "AL-146",
+        "DUP-47"
+      ],
       "handoff": {
         "target": "orca",
         "status": "not-started",
