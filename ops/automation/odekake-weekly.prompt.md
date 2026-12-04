@@ -1,47 +1,37 @@
 # 東京おでかけ先の週次更新（odekake-weekly）
 
-実行器に依らない入口。実行器の登録文は「origin/main の `ops/automation/odekake-weekly.prompt.md` を読み、その指示に従って実行する」だけにする。手順はここに書き、登録文へ書き足さない。
+T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行する。旧plistが呼ぶ `weekly.py` の実行コピーが収集・実装・独立確認・公開を担当する。[実行契約](../../.loop/weekly.md)と[停止・再開](../../automation/README.md)の条件は変えない。
 
-この処理の中身は決まった手順のスクリプト `automation/weekly.py` である。実行器はその**実行コピー**を、launchd の plist と同じ変数で1回呼ぶだけにする。収集・実装・確認・公開の判断を、実行器の会話で代わりに行わない。
-
-## 正本
-
-- [実行契約](../../.loop/weekly.md)、[導入・停止・再開](../../automation/README.md)、[公開手順](../../PUBLISH.md)
-- 実行コピーと状態: `~/.codex/automation-state/tokyo-date-spots-weekly/`（`automation/install.py` が配置する）
-- 処理の一覧: [manifest](manifest.json)、引き継ぎ: [docs/automation-handoff.md](../../docs/automation-handoff.md)
-
-## 実行
-
-`S=~/.codex/automation-state/tokyo-date-spots-weekly`、`P=~/Library/LaunchAgents/com.sakimyto.tokyo-date-spots-weekly.plist` とする。
-
-1. **旧の登録が残っていないか。** `launchctl print gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly` が成功したら（launchd がまだ登録中）、何もせず「launchd が登録中のため実行しない」と報告して終わる。旧と新を同じ週に両方動かさない。
-2. **止める印と未確定の回。** `$S/STOP` があれば、何もせず報告して終わる。`$S/state.json` に `published`・`no-change` 以外の行があれば、その日付・phase・reason を報告して終わる。照合と `--resume` は親担当が行う（`automation/README.md` の「停止と再開」）。自分で再開・再送しない。
-3. **実行コピーが repo と同じか。** `$S/weekly.py` と origin/main の `automation/weekly.py` の sha256 を比べる。違えば報告して終わる（再配置は `install.py` と README の手順で親担当が行う）。
-4. **plist の環境で切り離して起動する。** plist から python・PATH・TMPDIR を読み、会話の環境変数を引き継がない（launchd が自動で足す変数と完全に同じかは未確認。[引き継ぎ](../../docs/automation-handoff.md)の「移す前に満たす条件」で確かめる）。
+1. 旧LaunchAgent `com.sakimyto.tokyo-date-spots-weekly` を `launchctl print gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly` で確認する。登録がある場合と確認できない場合は実行せず、スレッドを開いておく。旧の登録・停止状態を変更しない。
+2. 次を1回実行し、終了を待つ。
 
    ```sh
-   PY=$(plutil -extract ProgramArguments.0 raw "$P")
-   EP=$(plutil -extract EnvironmentVariables.PATH raw "$P")
-   ET=$(plutil -extract EnvironmentVariables.TMPDIR raw "$P")
-   cd "$S" && nohup env -i HOME="$HOME" USER="$USER" LOGNAME="$USER" PATH="$EP" TMPDIR="$ET" TZ=Asia/Tokyo \
-     "$PY" "$S/weekly.py" >>"$S/orca.out.log" 2>>"$S/orca.err.log" </dev/null &
-   echo $!
+   python3 "$HOME/_pjsc/_work/t3-plist-runner/run_plist_job.py" \
+     "$HOME/_pjsc/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist"
    ```
 
-   `weekly.py` は金曜 09:05 JST より前なら何もせず exit 0 になる。別の回が `run.lock` を持っていれば、これも何もせず exit 0 になる。
-5. **終わりを待つ。** 起動した pid が消えるまで、10分おき程度に確かめる。上限は約4時間15分（収集1時間と Codex 3工程の各1時間に余裕を足したもの）。上限を過ぎても pid が残っていれば、止めずに「実行中のまま」と報告する。プロセスを kill しない。
-6. **報告する。** `$S/RESULT.md` の内容、`state.json` の当日の行（status・phase・reason・PR）を、既存の受付へ短く返す。RESULT.md が当日の内容でなければ「結果不明」と書く。`orca.err.log` の中身はそのまま貼らない。
+3. 子プロセスの終了コードとJSONの `date`、`status`、`thread_action` を、`~/.codex/automation-state/tokyo-date-spots-weekly/` の `state.json` と `RESULT.md` に照合する。実行中・異常・未確認・片付け残り・未解決作業がなく、対象日付が合い、exit 0かつ `thread_action=settle` のときだけ、確認結果を短く報告して `t3_thread_organize(action="settle")` を呼ぶ。旧版では当週行が `published` または `no-change` かつ `phase=done` で、lockが空いており、STOP・未確定・結果警告・片付け残りがないことをすべて確認する。exit 0、空出力、または `NO_REPLY` だけでは閉じない。
+4. `thread_action=retry-collection` の場合、同じスレッドに `retry_at` の単発再開を1回だけ登録する。先に同じ日付の再開予約がないことを確認し、`schedule_task` の `bindToCurrentThread=true`、`schedule.type=once`、`clientRequestId=odekake-collect-YYYY-MM-DD` を使う。保存後に日時・スレッド・指示を読み戻す。週次登録、モデル、アカウントは変えない。単発の指示は本書の手順1、下記の再開コマンド、手順3と5を指定する。再開側から別の予約は作らない。予約した段階では閉じない。
+5. その他の異常・未確定・片付け残りは、state・ログ・スクリプト・receiptを照合して原因を特定し、承認範囲内で修正・必要な再検証を行う。コード不具合は隔離worktreeで直し、修正PRとチェックを読み戻す。元の工程に安全に戻れるなら戻る。公開結果不明を再送しない。外部通知、追加課金、権限変更、未承認の公開、main直接push、破壊操作は行わない。
 
-## してはいけないこと
+## 単発の収集再開コマンド
 
-- `--resume` の実行、state.json・RESULT.md・STOP の編集、worktree・branch の削除。
-- `weekly.py` の工程（収集・実装・確認・公開）を会話で代わりに行うこと、追加の AI の起動。
-- launchd の登録の操作（`launchctl bootstrap`・`bootout`・`kickstart`）。引き継ぎ手順の担当者だけが行う。
-- Slack・メール・X など外部への通知。結果は受付への報告だけ。
-- force push・rebase・hook 省略・秘密情報の読み出し。
+以下の `2026-12-04` はJSONが示した対象日付に置き換える。旧plistの実行環境を使用し、週次の実行コピーを呼ぶ。再開条件と実行日付は実行コピーがlock内で検査する。
 
-## 実行器ごとの差
+```sh
+python3 - 2026-12-04 <<'PY'
+import os
+from pathlib import Path
+import plistlib
+import sys
 
-- **launchd（現在）**: plist が `weekly.py` を直接呼ぶ。この文書の 1〜6 は使わない。
-- **Orca**: 登録文は上の1文。`--precheck` に有効化の印の判定を入れる（[引き継ぎ](../../docs/automation-handoff.md)）。作業場所は既存の checkout（`--workspace`）でよい。repo の内容は読むだけで、書き込みは実行コピーの state 側で起きる。
-- **ほかの実行器（Codex・Claude・t3code など）**: 同じ登録文で、この 1〜6 を行う。会話の外で長いプロセスを見届けられない実行器なら、launchd に残す方を選ぶ。
+p = Path.home() / '_pjsc/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist'
+job = plistlib.loads(p.read_bytes())
+args = job['ProgramArguments']
+env = {k: v for k, v in os.environ.items()
+       if k != 'OP_SERVICE_ACCOUNT_TOKEN' and not k.startswith('OP_SERVICE_ACCOUNT_TOKEN_')}
+env.update(job['EnvironmentVariables'])
+os.chdir(job['WorkingDirectory'])
+os.execve(args[0], [*args, '--retry-collection', sys.argv[1]], env)
+PY
+```

@@ -1,5 +1,13 @@
 # 定期処理を別の実行器へ引き継ぐ
 
+## 現行のT3登録（2026-12-04）
+
+金曜09:05 JSTの起動元はMacのT3 Codeの `sakimytocom` プロジェクト。実行モデルはCodex。旧launchdは未登録で、退避済みplistの環境を既存runnerで使う。[manifest](../ops/automation/manifest.json)と[実行指示](../ops/automation/odekake-weekly.prompt.md)を現在の正本とする。下記のOrca構想は以前の移管記録であり、登録手順として実行しない。
+
+12/04の初回は収集で停止。直後の同一モデル確認で週次利用枠エラー（429）。収集スクラッチは空で、両worktreeはcleanかつorigin/mainと一致し、週次branchは送信していない。12/05 15:05 JSTの単発再開も `sakimytocom` のCodexが担当し、元スレッドは復旧結果を確認してから閉じる。予約は復旧成功を意味しない。停止中の実行コピーの再配置は[運用手順](../automation/README.md)に従う。
+
+## 移管検討の記録（2026-11-24時点）
+
 tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca へ、二重に動かさずに移すための手順。Orca の後に Codex・Claude・t3code など別の実行器へ移すときも同じ手順を使う。依頼は本人の 2026-11-24 の指示「のこりもorcaにうつそう」（受付は bot sakimytocom）。形は sakimyto/sakimytocom の `docs/automation-handoff.md` と sakimyto/sakimemo の PR #642 にそろえた。
 
 この文書と [ops/automation/manifest.json](../ops/automation/manifest.json) を作った時点では、どの登録も止めていない・変えていない・新しく作っていない。処理の手動実行もしていない。観測は 2026-11-24 08:05 JST ごろのもので、登録の稼働を保証する値ではない。

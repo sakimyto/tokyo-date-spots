@@ -33,8 +33,10 @@ class AutomationTests(unittest.TestCase):
         shutil.copytree(ROOT / 'automation/prompts', self.root / 'prompts')
         self.prepare = patch.object(weekly, 'prepare_worktree', return_value=ROOT).start()
         self.site = patch.object(weekly, 'prepare_site_worktree', create=True, return_value=ROOT).start()
-        self.head = patch.object(weekly, 'head', return_value='test-head').start()
-        self.clean = patch.object(weekly, 'clean', return_value=True).start()
+        self.head_patch = patch.object(weekly, 'head', return_value='test-head')
+        self.clean_patch = patch.object(weekly, 'clean', return_value=True)
+        self.head = self.head_patch.start()
+        self.clean = self.clean_patch.start()
         self.addCleanup(patch.stopall)
         self.addCleanup(self.directory.cleanup)
 
@@ -63,8 +65,123 @@ class AutomationTests(unittest.TestCase):
             collect.assert_not_called()
         with (self.root / 'run.lock').open('a+') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), '--resume', DATE.isoformat()]):
+            with (patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), '--resume', DATE.isoformat()]),
+                  patch('sys.stdout', new_callable=io.StringIO) as output):
                 self.assertEqual(weekly.main(), 0)
+                self.assertEqual(json.loads(output.getvalue())['thread_action'], 'keep-open')
+
+    def test_thread_action_only_for_verified_success(self):
+        path = self.root / 'state.json'
+        key = DATE.isoformat()
+        for status in ('no-change', 'published', 'duplicate', 'not-due', 'busy', 'stopped', 'abandoned', 'failed'):
+            for prior in ('none', 'pending', 'cleanup_pending'):
+                for stopped in (False, True):
+                    with self.subTest(status=status, prior=prior, stopped=stopped):
+                        rows = {}
+                        if status in ('no-change', 'published', 'duplicate'):
+                            rows[key] = {'status': 'no-change' if status == 'duplicate' else status, 'phase': 'done'}
+                        if prior != 'none':
+                            rows['2026-11-13'] = ({'status': 'pending', 'phase': 'publish'} if prior == 'pending'
+                                                  else {'status': 'published', 'phase': 'done', 'cleanup_pending': True})
+                        weekly.save(path, {'runs': rows})
+                        if stopped:
+                            (self.root / 'STOP').touch()
+                        else:
+                            (self.root / 'STOP').unlink(missing_ok=True)
+                        expected = 'settle' if prior == 'none' and not stopped and status in (
+                            'no-change', 'published', 'duplicate', 'not-due') else 'keep-open'
+                        self.assertEqual(weekly.thread_outcome(self.root, DATE, status)['thread_action'], expected)
+        weekly.save(path, {'runs': {key: {'status': 'no-change', 'phase': 'collect'}}})
+        self.assertEqual(weekly.thread_outcome(self.root, DATE, 'duplicate')['thread_action'], 'keep-open')
+
+    def test_cleanup_failure_is_not_success_and_never_recollects(self):
+        with (patch.object(weekly, 'collect', return_value={'additions': [], 'removals': [], 'notes': ''}) as collect,
+              patch.object(weekly, 'cleanup_worktrees', side_effect=[['dirty'], []])):
+            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'no-change')
+            self.assertEqual(weekly.thread_outcome(self.root, DATE, 'no-change')['thread_action'], 'keep-open')
+            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'duplicate')
+            self.assertEqual(weekly.thread_outcome(self.root, DATE, 'duplicate')['thread_action'], 'settle')
+            self.assertEqual(collect.call_count, 1)
+
+    def test_claude_quota_retains_only_safe_fields(self):
+        now = dt.datetime(2026, 12, 4, 9, 5, tzinfo=weekly.JST)
+        result = dict(is_error=True, api_error_status=429, api_error_type='rate_limit_error',
+                      api_error='usage_limit_reached', result='weekly limit · resets Dec 5 at 3pm (Asia/Tokyo) · secret raw text')
+        for returncode in (0, 1):
+            with (patch.object(weekly, 'command', side_effect=weekly.CommandFailed(returncode, json.dumps(result)))
+                  if returncode else patch.object(weekly, 'command', return_value=json.dumps(result))):
+                with self.assertRaises(weekly.CollectionQuota) as err:
+                    weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test')
+                self.assertEqual(weekly.quota_retry_at(err.exception.detail, now, now.date()),
+                                 '2026-12-05T15:05:00+09:00')
+                self.assertNotIn('secret', str(err.exception))
+        for text in ('resets Dec 11 at 9am (Asia/Tokyo)', 'resets Dec 5 at 3pm (America/Los_Angeles)',
+                     'resets Dec 3 at 3pm (Asia/Tokyo)', 'resets Dec 5 at 15pm (Asia/Tokyo)'):
+            self.assertIsNone(weekly.quota_retry_at(text, now, now.date()))
+        self.assertFalse(weekly.claude_quota(dict(result, api_error='some_other_429')))
+        self.assertFalse(weekly.claude_quota(['not', 'a', 'dict']))
+
+    def test_one_quota_retry_only_for_a_due_unapplied_collection(self):
+        key = '2026-12-04'
+        date = dt.date.fromisoformat(key)
+        due = dt.datetime(2026, 12, 5, 15, 5, tzinfo=weekly.JST)
+        state = self.root / 'state.json'
+        blocked = {'status': 'needs-reconciliation', 'phase': 'collect', 'attempts': 1,
+                   'failure_kind': 'claude-quota', 'retry_at': due.isoformat()}
+        for variant, now in [(dict(blocked, phase='publish'), due), (dict(blocked, collection={}), due),
+                             (dict(blocked, receipt={}), due), (dict(blocked, status='pending'), due),
+                             (dict(blocked, auto_retried=True), due), (dict(blocked, attempts=2), due),
+                             (dict(blocked, failure_kind='other'), due), (blocked, due-dt.timedelta(seconds=1)),
+                             (blocked, dt.datetime(2026, 12, 11, 9, 5, tzinfo=weekly.JST))]:
+            weekly.save(state, {'runs': {key: variant}})
+            with (patch.object(weekly, 'collect') as collect, self.assertRaisesRegex(RuntimeError, '自動再開')):
+                weekly.tick(self.root, self.config, date, retry_collection=True, now=now)
+            collect.assert_not_called()
+        weekly.save(state, {'runs': {key: blocked}})
+        self.assertEqual(weekly.thread_outcome(self.root, date, 'failed', now=due)['thread_action'], 'retry-collection')
+        self.assertEqual(weekly.thread_outcome(self.root, date, 'failed', now=weekly.retry_deadline(date))['thread_action'], 'keep-open')
+        with (patch.object(weekly, 'validate_retry_base') as base,
+              patch.object(weekly, 'collect', side_effect=weekly.CollectionQuota('resets Dec 6 at 3pm (Asia/Tokyo)')) as collect):
+            with self.assertRaises(weekly.CollectionQuota):
+                weekly.tick(self.root, self.config, date, retry_collection=True, now=due)
+            base.assert_called_once()
+            collect.assert_called_once()
+        self.assertEqual(weekly.thread_outcome(self.root, date, 'failed')['thread_action'], 'keep-open')
+
+    def test_retry_fast_forwards_only_clean_unsent_worktrees(self):
+        self.head_patch.stop()
+        self.clean_patch.stop()
+        origin, primary, worktree = [self.root / name for name in ('origin.git', 'primary', 'retry')]
+
+        def git(cwd, *args):
+            return subprocess.run(['git', '-c', 'user.name=Test', '-c', 'user.email=test@example.test', *args],
+                                  cwd=cwd, check=True, capture_output=True, text=True).stdout.strip()
+
+        git(self.root, 'init', '--bare', '-b', 'main', str(origin))
+        git(self.root, 'init', '-b', 'main', str(primary))
+        git(primary, 'commit', '--allow-empty', '-m', 'initial')
+        git(primary, 'remote', 'add', 'origin', str(origin))
+        git(primary, 'push', 'origin', 'main')
+        git(primary, 'worktree', 'add', '-b', 'weekly-test', str(worktree), 'HEAD')
+        git(primary, 'commit', '--allow-empty', '-m', 'remote moved')
+        git(primary, 'push', 'origin', 'main')
+        config = {'repo': str(primary), 'site_repo': str(primary)}
+        weekly.validate_retry_base(config, worktree, worktree)
+        self.assertEqual(weekly.head(worktree), weekly.head(primary))
+
+        (worktree / 'dirty').touch()
+        with self.assertRaisesRegex(RuntimeError, 'dirty'):
+            weekly.validate_retry_base(config, worktree, worktree)
+        (worktree / 'dirty').unlink()
+        git(worktree, 'push', 'origin', 'weekly-test')
+        with self.assertRaisesRegex(RuntimeError, '送信済み'):
+            weekly.validate_retry_base(config, worktree, worktree)
+        git(primary, 'push', 'origin', '--delete', 'weekly-test')
+        git(worktree, 'commit', '--allow-empty', '-m', 'private local work')
+        local = weekly.head(worktree)
+        with self.assertRaises(weekly.CommandFailed):
+            weekly.validate_retry_base(config, worktree, worktree)
+        self.assertEqual(weekly.head(worktree), local)
 
     def test_short_input_and_auth_failure_stop_before_implementation(self):
         packet = self.valid_packet()
@@ -278,18 +395,59 @@ class AutomationTests(unittest.TestCase):
         weekly.save(self.root / 'state.json', {'runs': {'2026-11-20': {'status': 'pending'}}})
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
             with self.assertRaisesRegex(RuntimeError, '未確定'):
-                install.main()
+                install.main([])
+            copy.assert_not_called()
+        weekly.save(self.root / 'state.json', {'runs': {'2026-11-20': {
+            'status': 'published', 'phase': 'done', 'cleanup_pending': True}}})
+        with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
+            with self.assertRaisesRegex(RuntimeError, '未確定'):
+                install.main([])
             copy.assert_not_called()
         (self.root / 'state.json').unlink()
         (self.root / 'weekly.py').write_text('installed')
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
             with self.assertRaisesRegex(RuntimeError, 'STOP'):
-                install.main()
+                install.main([])
             copy.assert_not_called()
         (self.root / 'STOP').touch()
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
-            install.main()
+            install.main([])
             copy.assert_called_once()
+
+    def test_runtime_only_allows_exact_safe_pending_collection(self):
+        key = DATE.isoformat()
+        root_state = self.root / 'state.json'
+        weekly.save(self.root / 'config.json', self.config)
+        (self.root / 'weekly.py').touch()
+        (self.root / 'STOP').touch()
+        scratch = Path(self.config['scratch_root']) / f'date-spots-weekly-{DATE:%Y%m%d}'
+        scratch.mkdir(parents=True)
+        pending = {'status': 'needs-reconciliation', 'phase': 'collect', 'attempts': 1,
+                   'failure_kind': 'claude-quota', 'retry_at': '2026-11-21T15:05:00+09:00'}
+        args = ['--runtime-only', '--pending-collection', key]
+        for rows in ({key: dict(pending, phase='publish')}, {key: dict(pending, receipt={})},
+                     {key: pending, '2026-11-13': {'status': 'pending'}}):
+            weekly.save(root_state, {'runs': rows})
+            with (patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy):
+                with self.assertRaisesRegex(RuntimeError, '未確定'):
+                    install.main(args)
+                copy.assert_not_called()
+        weekly.save(root_state, {'runs': {key: pending}})
+        before = root_state.read_bytes()
+        (scratch / 'receipt').touch()
+        with (patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy):
+            with self.assertRaisesRegex(RuntimeError, '未確定'):
+                install.main(args)
+            copy.assert_not_called()
+            (scratch / 'receipt').unlink()
+            (self.root / 'STOP').unlink()
+            with self.assertRaisesRegex(RuntimeError, 'STOP'):
+                install.main(args)
+            copy.assert_not_called()
+            (self.root / 'STOP').touch()
+            install.main(args)
+            copy.assert_called_once()
+        self.assertEqual(root_state.read_bytes(), before)
 
     def test_install_preserves_valid_config_without_default_clis(self):
         binary = self.root / 'existing-cli'
@@ -297,8 +455,12 @@ class AutomationTests(unittest.TestCase):
         existing = {key: str(binary) for key in ['claude', 'codex', 'node', 'delegate']}
         existing['scratch_root'] = str(self.root / 'custom-scratch')
         weekly.save(self.root / 'config.json', existing)
-        with patch.object(install, 'TARGET', self.root), patch.object(install.Path, 'home', return_value=self.root), patch.object(install.shutil, 'which', side_effect=lambda name: '/missing/' + name), patch.object(install.subprocess, 'run'), patch.object(sys, 'argv', ['install.py']):
-            install.install_copy()
+        with (patch.object(install, 'TARGET', self.root), patch.object(install.Path, 'home', return_value=self.root),
+              patch.object(install.shutil, 'which', side_effect=lambda name: '/missing/' + name),
+              patch.object(install.subprocess, 'run') as launchd):
+            install.main(['--runtime-only'])
+            launchd.assert_not_called()
+        self.assertFalse((self.root / 'Library/LaunchAgents').exists())
         actual = json.loads((self.root / 'config.json').read_text())
         for key, value in existing.items():
             self.assertEqual(actual[key], value)
