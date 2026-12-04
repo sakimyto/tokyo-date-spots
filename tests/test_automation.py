@@ -395,24 +395,59 @@ class AutomationTests(unittest.TestCase):
         weekly.save(self.root / 'state.json', {'runs': {'2026-11-20': {'status': 'pending'}}})
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
             with self.assertRaisesRegex(RuntimeError, '未確定'):
-                install.main()
+                install.main([])
             copy.assert_not_called()
         weekly.save(self.root / 'state.json', {'runs': {'2026-11-20': {
             'status': 'published', 'phase': 'done', 'cleanup_pending': True}}})
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
             with self.assertRaisesRegex(RuntimeError, '未確定'):
-                install.main()
+                install.main([])
             copy.assert_not_called()
         (self.root / 'state.json').unlink()
         (self.root / 'weekly.py').write_text('installed')
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
             with self.assertRaisesRegex(RuntimeError, 'STOP'):
-                install.main()
+                install.main([])
             copy.assert_not_called()
         (self.root / 'STOP').touch()
         with patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy:
-            install.main()
+            install.main([])
             copy.assert_called_once()
+
+    def test_runtime_only_allows_exact_safe_pending_collection(self):
+        key = DATE.isoformat()
+        root_state = self.root / 'state.json'
+        weekly.save(self.root / 'config.json', self.config)
+        (self.root / 'weekly.py').touch()
+        (self.root / 'STOP').touch()
+        scratch = Path(self.config['scratch_root']) / f'date-spots-weekly-{DATE:%Y%m%d}'
+        scratch.mkdir(parents=True)
+        pending = {'status': 'needs-reconciliation', 'phase': 'collect', 'attempts': 1,
+                   'failure_kind': 'claude-quota', 'retry_at': '2026-11-21T15:05:00+09:00'}
+        args = ['--runtime-only', '--pending-collection', key]
+        for rows in ({key: dict(pending, phase='publish')}, {key: dict(pending, receipt={})},
+                     {key: pending, '2026-11-13': {'status': 'pending'}}):
+            weekly.save(root_state, {'runs': rows})
+            with (patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy):
+                with self.assertRaisesRegex(RuntimeError, '未確定'):
+                    install.main(args)
+                copy.assert_not_called()
+        weekly.save(root_state, {'runs': {key: pending}})
+        before = root_state.read_bytes()
+        (scratch / 'receipt').touch()
+        with (patch.object(install, 'TARGET', self.root), patch.object(install, 'install_copy') as copy):
+            with self.assertRaisesRegex(RuntimeError, '未確定'):
+                install.main(args)
+            copy.assert_not_called()
+            (scratch / 'receipt').unlink()
+            (self.root / 'STOP').unlink()
+            with self.assertRaisesRegex(RuntimeError, 'STOP'):
+                install.main(args)
+            copy.assert_not_called()
+            (self.root / 'STOP').touch()
+            install.main(args)
+            copy.assert_called_once()
+        self.assertEqual(root_state.read_bytes(), before)
 
     def test_install_preserves_valid_config_without_default_clis(self):
         binary = self.root / 'existing-cli'
@@ -422,8 +457,8 @@ class AutomationTests(unittest.TestCase):
         weekly.save(self.root / 'config.json', existing)
         with (patch.object(install, 'TARGET', self.root), patch.object(install.Path, 'home', return_value=self.root),
               patch.object(install.shutil, 'which', side_effect=lambda name: '/missing/' + name),
-              patch.object(install.subprocess, 'run') as launchd, patch.object(sys, 'argv', ['install.py', '--runtime-only'])):
-            install.install_copy()
+              patch.object(install.subprocess, 'run') as launchd):
+            install.main(['--runtime-only'])
             launchd.assert_not_called()
         self.assertFalse((self.root / 'Library/LaunchAgents').exists())
         actual = json.loads((self.root / 'config.json').read_text())

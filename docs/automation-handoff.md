@@ -2,9 +2,9 @@
 
 ## 現行のT3登録（2026-12-04）
 
-金曜09:05 JSTの起動元はMacのT3 Code。旧launchdは未登録で、退避済みplistの環境を既存runnerで使う。[manifest](../ops/automation/manifest.json)と[実行指示](../ops/automation/odekake-weekly.prompt.md)を現在の正本とする。下記のOrca構想は以前の移管記録であり、登録手順として実行しない。
+金曜09:05 JSTの起動元はMacのT3 Codeの `sakimytocom` プロジェクト。実行モデルはCodex。旧launchdは未登録で、退避済みplistの環境を既存runnerで使う。[manifest](../ops/automation/manifest.json)と[実行指示](../ops/automation/odekake-weekly.prompt.md)を現在の正本とする。下記のOrca構想は以前の移管記録であり、登録手順として実行しない。
 
-12/04の初回は収集で停止。直後の同一モデル確認で週次利用枠エラー（429）。収集スクラッチは空で、両worktreeはcleanかつorigin/mainと一致し、週次branchは送信していない。12/05 15:05 JSTにこの週だけ同じスレッドで再開する登録を読み戻した。予約は復旧成功を意味しない。現行の実行コピーは修正適用前で、再配置は[運用手順](../automation/README.md)に従う。
+12/04の初回は収集で停止。直後の同一モデル確認で週次利用枠エラー（429）。収集スクラッチは空で、両worktreeはcleanかつorigin/mainと一致し、週次branchは送信していない。12/05 15:05 JSTの単発再開も `sakimytocom` のCodexが担当し、元スレッドは復旧結果を確認してから閉じる。予約は復旧成功を意味しない。停止中の実行コピーの再配置は[運用手順](../automation/README.md)に従う。
 
 ## 移管検討の記録（2026-11-24時点）
 

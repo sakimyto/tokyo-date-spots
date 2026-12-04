@@ -45,6 +45,8 @@ stdoutのJSONは実行結果の区別に使う。T3が閉じる条件は、exit 
 
 再配置は既存のSTOPを置き、実行中0・未確定の週次stateなし・片付け残りなしを確認する。`install.py --runtime-only` は同じrun.lockを取得し、条件を満たさなければコピーを始めない。既存configの接続と追加設定を保持し、実行コピーのhash一致とT3登録の読戻し後、自分が置いたSTOPだけを外す。
 
+配置前の唯一の例外は、週次枠で収集が始まらなかったことを親担当が照合済みで、1回の再開が予定されている場合。`install.py --runtime-only --pending-collection YYYY-MM-DD` は、STOP下で当週1件だけが未確定、収集の後続証跡なし、有効な再開時刻、収集スクラッチが空、の条件を同じlock内で検査する。state・公開結果は変更しない。公開結果不明、別週の未確定、片付け残りには使えない。
+
 匿名の公開照合は識別可能なTokyoDateSpotsWeeklyのUser-Agentと、HTML/JSONに対応したAcceptを送る。ログイン・cookie・特別な認証を使わず、403などの取得失敗を0件成功にしない。
 
 

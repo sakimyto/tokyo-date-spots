@@ -43,9 +43,9 @@
       "runtimeCopy": "~/.codex/automation-state/tokyo-date-spots-weekly/weekly.py（automation/install.py が配置する実行コピー。実行器はこちらを呼ぶ）",
       "runner": {
         "current": "t3-code",
-        "registration": "東京おでかけ｜週次更新（金09:05）",
+        "registration": "sakimytocom / 東京おでかけ｜週次更新（金09:05） / Codex",
         "desiredStatus": "active",
-        "observedStatus": "金曜09:05 JSTのT3登録を読戻し。正常確認時のみsettle。12/04分を12/05 15:05 JSTに単発再開予約、両登録を読戻し。旧launchdは停止。",
+        "observedStatus": "金曜09:05 JSTのT3登録はsakimytocomのCodex。正常確認時のみsettle。12/04分を12/05 15:05 JSTに同プロジェクトで単発再開する。旧launchdは停止。",
         "lastRunEvidence": "12/04は収集で停止。直後の同一モデル確認が週次利用枠429。収集スクラッチは空、両worktreeはcleanでorigin/mainと一致、週次branchの送信なし。公開未実施。"
       },
       "inputs": [
@@ -87,7 +87,7 @@
         "status": "active",
         "order": "旧launchdは停止。同じ実行コピー・状態・lockをT3から使う。",
         "blockers": [
-          "12/04は収集利用枠で停止。単発再開の結果は未確認。実行コピーは修正の反映前。"
+          "12/04は収集利用枠で停止。単発再開の結果は未確認。現行の配置状態はMacとT3の読戻しで判断する。"
         ]
       }
     }
