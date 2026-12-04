@@ -29,7 +29,9 @@ def definition(python, target=TARGET):
 
 def install_copy():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--load', action='store_true')
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument('--load', action='store_true')
+    mode.add_argument('--runtime-only', action='store_true', help='T3用。LaunchAgent定義は作成・変更しない')
     args = parser.parse_args()
     TARGET.mkdir(parents=True, exist_ok=True)
     (Path.home() / '_pjsc/_work/date-spots-automation-tmp').mkdir(parents=True, exist_ok=True)
@@ -53,6 +55,9 @@ def install_copy():
         if not Path(config[key]).is_file():
             raise RuntimeError(key + ' CLIが見つからない')
     config_path.write_text(json.dumps(config, indent=2) + '\n')
+    if args.runtime_only:
+        print('T3用の実行コピーを更新。LaunchAgentは未変更')
+        return
     plist = Path.home() / 'Library/LaunchAgents' / (LABEL + '.plist')
     plist.parent.mkdir(parents=True, exist_ok=True)
     expected = definition(sys.executable)
@@ -79,7 +84,9 @@ def main():
         state_path = TARGET / 'state.json'
         if state_path.exists():
             state = json.loads(state_path.read_text())
-            if not isinstance(state.get('runs'), dict) or any(run.get('status') not in ('published', 'no-change') for run in state['runs'].values()):
+            if not isinstance(state.get('runs'), dict) or any(
+                    run.get('status') not in ('published', 'no-change') or run.get('phase') != 'done' or run.get('cleanup_pending')
+                    for run in state['runs'].values()):
                 raise RuntimeError('未確定の週次処理がある。配置を変更しない')
         if (TARGET / 'weekly.py').exists() and not (TARGET / 'STOP').exists():
             raise RuntimeError('再配置はSTOPと実行中0を確認してから行う')

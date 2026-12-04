@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Mac launchd用。1週につき収集→実装→別セッション確認→通常公開を1回実行する。"""
+"""Macの週次処理。収集、実装、独立確認、通常公開を順に実行する。"""
 import argparse
 import datetime as dt
 import fcntl
@@ -21,6 +21,7 @@ JST = ZoneInfo('Asia/Tokyo')
 COLLECT_MODEL = 'claude-opus-5-5'
 FIRST = dt.date(2026, 11, 20)
 DEFAULT = Path.home() / '.codex/automation-state/tokyo-date-spots-weekly'
+TERMINAL = ('published', 'no-change')
 FIELDS = ('genre', 'name', 'area', 'desc', 'url', 'period', 'venue', 'reservation',
           'kind', 'period_note', 'url_status', 'url_note', 'source_checked_at', 'source_evidence', 'venue_status', 'venue_evidence')
 
@@ -48,6 +49,18 @@ def save(path, value):
     temporary.replace(path)
 
 
+class CommandFailed(RuntimeError):
+    def __init__(self, returncode, output):
+        super().__init__(f'CLI exit={returncode}。認証・検査・権限の確認が必要')
+        self.output = output
+
+
+class CollectionQuota(RuntimeError):
+    def __init__(self, detail):
+        super().__init__('Claudeの週次利用枠に到達（429 / usage_limit_reached）')
+        self.detail = detail
+
+
 def command(args, cwd, prompt=None, timeout=120, env=None, checks=False):
     # その呼び出しが作ったprocess groupだけをtimeout時に閉じる。他作業へ触れない。
     with subprocess.Popen(args, cwd=cwd, stdin=subprocess.PIPE if prompt is not None else subprocess.DEVNULL,
@@ -63,10 +76,10 @@ def command(args, cwd, prompt=None, timeout=120, env=None, checks=False):
                 os.killpg(process.pid, signal.SIGKILL)
                 process.communicate()
             raise RuntimeError('CLIがtimeout。適用結果は再照合が必要') from None
-        if process.returncode:
-            raise RuntimeError(f'CLI exit={process.returncode}。認証・検査・権限の確認が必要')
         if len(output) > 4 * 1024 * 1024:
             raise RuntimeError('CLI出力が上限を超えた')
+        if process.returncode:
+            raise CommandFailed(process.returncode, output)
         return output.strip()
 
 
@@ -213,14 +226,58 @@ def prompt(root, phase, values):
     return text
 
 
+def claude_quota(result):
+    return (isinstance(result, dict) and result.get('is_error') is True
+            and result.get('api_error_status') == 429 and result.get('api_error_type') == 'rate_limit_error'
+            and result.get('api_error') == 'usage_limit_reached')
+
+
+def retry_deadline(date):
+    return dt.datetime.combine(date + dt.timedelta(days=7), dt.time(9, 5), tzinfo=JST)
+
+
+def quota_retry_at(detail, now, date):
+    # Claudeの構造化エラーから、実際に観測したJSTの書式だけを受け付ける。
+    if not isinstance(detail, str):
+        return None
+    match = re.search(r'resets ([A-Z][a-z]{2}) (\d{1,2}) at (\d{1,2})(?::([0-5]\d))?(am|pm) \(Asia/Tokyo\)', detail)
+    if not match:
+        return None
+    month_name, day, hour, minute, ampm = match.groups()
+    months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
+    if month_name not in months or not 1 <= int(hour) <= 12:
+        return None
+    for year in (now.year, now.year + 1):
+        try:
+            reset = dt.datetime(year, months.index(month_name) + 1, int(day),
+                                int(hour) % 12 + (12 if ampm == 'pm' else 0), int(minute or 0), tzinfo=JST)
+        except ValueError:
+            continue
+        retry_at = reset + dt.timedelta(minutes=5)
+        if now < reset and retry_at < retry_deadline(date):
+            return retry_at.isoformat()
+    return None
+
+
 def collect(config, worktree, scratch, text):
     tools = 'Read,Glob,Grep,WebSearch,WebFetch'
-    output = command([config['claude'], '--print', '--model', COLLECT_MODEL,
-                      '--tools', tools, '--allowedTools', tools, '--permission-mode', 'dontAsk',
-                      '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-                      '--output-format', 'json', '--json-schema', json.dumps(COLLECT_SCHEMA)],
-                     worktree, text, timeout=3600)
+    try:
+        output = command([config['claude'], '--print', '--model', COLLECT_MODEL,
+                          '--tools', tools, '--allowedTools', tools, '--permission-mode', 'dontAsk',
+                          '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
+                          '--output-format', 'json', '--json-schema', json.dumps(COLLECT_SCHEMA)],
+                         worktree, text, timeout=3600)
+    except CommandFailed as error:
+        try:
+            result = json.loads(error.output)
+        except ValueError:
+            result = None
+        if claude_quota(result):
+            raise CollectionQuota(result.get('result')) from None
+        raise
     result = json.loads(output)
+    if claude_quota(result):
+        raise CollectionQuota(result.get('result'))
     usages = result.get('modelUsage')
     models = list(usages) if isinstance(usages, dict) else []
     usage = usages.get(COLLECT_MODEL) if models else None
@@ -371,30 +428,117 @@ def validate_heads(worktree, result):
         raise RuntimeError('実装commitが不一致、または未commitの変更がある')
 
 
-def tick(root, config, date, resume=False):
+def read_state(root):
     state_path = root / 'state.json'
-    state = json.loads(state_path.read_text()) if state_path.exists() else {'runs': {}, 'last_seen': None, 'last_fired_digest': None}
+    return json.loads(state_path.read_text()) if state_path.exists() else {'runs': {}, 'last_seen': None, 'last_fired_digest': None}
+
+
+def quota_retry(run, date):
+    if (run.get('status') != 'needs-reconciliation' or run.get('phase') != 'collect'
+            or run.get('attempts') != 1 or run.get('auto_retried') or run.get('failure_kind') != 'claude-quota'
+            or any(key in run for key in ('collection', 'implementation', 'quality', 'review', 'receipt', 'verified_rows'))):
+        return None
+    try:
+        due = dt.datetime.fromisoformat(run.get('retry_at'))
+    except (ValueError, TypeError):
+        return None
+    start = dt.datetime.combine(date, dt.time(9, 5), tzinfo=JST)
+    if date.weekday() == 4 and date >= FIRST and due.utcoffset() == dt.timedelta(hours=9) and start < due < retry_deadline(date):
+        return due
+    return None
+
+
+def unresolved(run):
+    return run.get('status') not in TERMINAL or run.get('phase') != 'done' or bool(run.get('cleanup_pending'))
+
+
+def thread_outcome(root, date, status, now=None):
     key = date.isoformat()
+    result = {'date': key, 'status': status, 'thread_action': 'keep-open'}
+    runs = read_state(root)['runs']
+    run = runs.get(key, {})
+    if (root / 'STOP').exists():
+        return result
+    outstanding = {day for day, value in runs.items() if unresolved(value)}
+    if not outstanding and (status == 'not-due' or
+            (status == 'duplicate' and run.get('status') in TERMINAL) or
+            (status in TERMINAL and status == run.get('status'))):
+        result['thread_action'] = 'settle'
+    elif status == 'failed' and outstanding == {key} and (due := quota_retry(run, date)):
+        now = now or dt.datetime.now(JST)
+        retry_at = max(due, now + dt.timedelta(minutes=1))
+        if retry_at < retry_deadline(date):
+            result.update(thread_action='retry-collection', retry_at=retry_at.isoformat())
+    return result
+
+
+def validate_retry_base(config, worktree, site_worktree):
+    for repo, path in ((config['repo'], worktree), (config['site_repo'], site_worktree)):
+        branch = command(['git', 'branch', '--show-current'], path)
+        remote = command(['git', 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], Path(repo))
+        if (not re.fullmatch(r'[0-9a-f]{40}\trefs/heads/main', remote) or not branch or not clean(path)
+                or command(['git', 'ls-remote', '--heads', 'origin', f'refs/heads/{branch}'], Path(repo))):
+            raise RuntimeError('自動再開対象が不一致、dirty、または送信済み。再照合が必要')
+        commit = remote.split('\t')[0]
+        if commit != head(path):
+            command(['git', 'fetch', 'origin', 'main'], Path(repo))
+            # 未送信の独自commitは捨てない。進んだmainへfast-forwardできるときだけ基点更新。
+            command(['git', 'merge-base', '--is-ancestor', 'HEAD', commit], path)
+            command(['git', 'merge', '--ff-only', commit], path)
+        if head(path) != commit or not clean(path):
+            raise RuntimeError('自動再開の基点更新が未確認。再照合が必要')
+
+
+def finish_cleanup(root, state, run, config, date):
+    # 結果の保存前に落ちても、次回は公開や収集に戻らず片付けだけをやり直す。
+    cleanup = (['STOP中。片付けは未完了'] if (root / 'STOP').exists() else cleanup_worktrees(config, date))
+    result = run.get('receipt', {})
+    key = date.isoformat()
+    summary = ('変更なし\n' if run['status'] == 'no-change' else
+               f'{key}：{result["summary"]}\n\n東京：{result["tokyo_pr"]}\nサイト：{result["site_pr"]}\n')
+    (root / 'RESULT.md').write_text(summary + ''.join(f'{line}\n' for line in cleanup))
+    run['cleanup_pending'] = bool(cleanup)
+    if not cleanup:
+        run.pop('reason', None)
+    save(root / 'state.json', state)
+
+
+def tick(root, config, date, resume=False, retry_collection=False, now=None):
+    state_path = root / 'state.json'
+    state = read_state(root)
+    now = now or dt.datetime.now(JST)
+    key = date.isoformat()
+    if (root / 'STOP').exists():
+        return 'stopped'
     if key in state.get('abandoned', {}):
         return 'abandoned'
     previous = state['runs'].get(key)
-    if previous and previous['status'] in ('published', 'no-change'):
+    if previous and previous['status'] in TERMINAL:
+        if previous.get('phase') == 'done' and previous.get('cleanup_pending'):
+            finish_cleanup(root, state, previous, config, date)
         return 'duplicate'
+    if retry_collection:
+        due = quota_retry(previous or {}, date)
+        if due is None or not due <= now < retry_deadline(date):
+            raise RuntimeError('収集の自動再開条件が成立しない。実行しない')
+        resume = True
     if resume and not previous:
         raise RuntimeError('再開対象の週のstateがない。新しい実行として開始しない')
-    if (root / 'STOP').exists():
-        return 'stopped'
-    unsettled = {day: run for day, run in state['runs'].items() if run['status'] not in ('published', 'no-change')}
+    unsettled = {day for day, run in state['runs'].items() if unresolved(run)}
     if unsettled and (not resume or set(unsettled) != {key}):
         raise RuntimeError('未完了の週がある。receipt照合後に--resumeで再開する')
     scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
     scratch.mkdir(parents=True, exist_ok=True)
     run = previous or {'status': 'pending', 'phase': 'prepare', 'attempts': 0}
     run['attempts'] += 1
+    if retry_collection:
+        run['auto_retried'] = True
     state['runs'][key] = run
     def phase(name):
         if (root / 'STOP').exists():
             raise RuntimeError('停止ファイルを確認。次の工程へ進まない')
+        for field in ('failure_kind', 'retry_at', 'reason'):
+            run.pop(field, None)
         run.update(status='pending', phase=name, updated_at=dt.datetime.now(JST).isoformat())
         save(state_path, state)
     try:
@@ -403,6 +547,8 @@ def tick(root, config, date, resume=False):
         phase('prepare')
         worktree = prepare_worktree(config, date)
         site_worktree = prepare_site_worktree(config, date)
+        if retry_collection:
+            validate_retry_base(config, worktree, site_worktree)
         values = {'date': key, 'worktree': worktree, 'scratch': scratch,
                   'attempt': run['attempts'], 'site_worktree': site_worktree}
         if not previous or 'collection' not in run:
@@ -417,11 +563,10 @@ def tick(root, config, date, resume=False):
             report = module.validate(packet['additions'], packet['removals'], json.loads((worktree / 'spots.json').read_text()), date)
             save(scratch / 'collection-check.json', report)
             if not packet['additions'] and not packet['removals']:
-                run.update(status='no-change', phase='done')
+                run.update(status='no-change', phase='done', cleanup_pending=True)
                 state['last_seen'] = key
                 save(state_path, state)
-                cleanup_worktrees(config, date)
-                (root / 'RESULT.md').write_text('変更なし\n')
+                finish_cleanup(root, state, run, config, date)
                 return 'no-change'
             if not report['ready']:
                 raise RuntimeError(f'入力検査未通過（有効追加{len(report["accepted"])}件）。適用・pushしない')
@@ -461,16 +606,22 @@ def tick(root, config, date, resume=False):
         save(state_path, state)
         validate_publish(worktree, implementation, result)
         run['verified_rows'] = verify_public(worktree)
-        run.update(status='published', phase='done', receipt=result)
+        run.update(status='published', phase='done', receipt=result, cleanup_pending=True)
         state['last_seen'] = key
         state['last_fired_digest'] = hashlib.sha256((implementation['tokyo_head'] + implementation['site_head']).encode()).hexdigest()
         save(state_path, state)
-        cleanup = cleanup_worktrees(config, date)
-        (root / 'RESULT.md').write_text(f'{key}：{result["summary"]}\n\n東京：{result["tokyo_pr"]}\nサイト：{result["site_pr"]}\n'
-                                        + ''.join(f'{line}\n' for line in cleanup))
+        finish_cleanup(root, state, run, config, date)
         return 'published'
     except Exception as error:
-        run.update(status='needs-reconciliation', reason=str(error), updated_at=dt.datetime.now(JST).isoformat())
+        # 公開・無変更を確認済みなら、片付け異常によって決して未公開へ戻さない。
+        if run['status'] not in TERMINAL:
+            run['status'] = 'needs-reconciliation'
+        run.update(reason=str(error), updated_at=dt.datetime.now(JST).isoformat())
+        if isinstance(error, CollectionQuota):
+            run['failure_kind'] = 'claude-quota'
+            due = quota_retry_at(error.detail, now, date)
+            if due:
+                run['retry_at'] = due
         save(state_path, state)
         (root / 'RESULT.md').write_text(f'{key}：未完了（{run["phase"]}）\n\n理由：{error}\n作業場所：{scratch}\n適用結果を照合してから再開する。\n')
         raise
@@ -483,7 +634,7 @@ def preflight(root, config, date):
     state = json.loads(state_path.read_text()) if state_path.exists() else {'runs': {}}
     target = date.isoformat()
     if (target in state['runs'] or target in state.get('abandoned', {}) or
-            any(run.get('status') not in ('published', 'no-change') for run in state['runs'].values())):
+            any(unresolved(run) for run in state['runs'].values())):
         raise RuntimeError('指定週は処理済み、または未確定の週がある')
     slots = {}
     for key, is_site in (('repo', False), ('site_repo', True)):
@@ -512,6 +663,7 @@ def main():
     parser.add_argument('--dry-run', action='store_true')
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--resume', type=dt.date.fromisoformat)
+    mode.add_argument('--retry-collection', type=dt.date.fromisoformat)
     mode.add_argument('--preflight', type=dt.date.fromisoformat)
     args = parser.parse_args()
     now = dt.datetime.now(JST)
@@ -519,20 +671,29 @@ def main():
         print(json.dumps({'label': 'com.sakimyto.tokyo-date-spots-weekly', 'first': '2026-11-20T09:05:00+09:00',
                           'run_at_load': False, 'state': str(args.state_dir)}, ensure_ascii=False))
         return 0
-    if not args.resume and not args.preflight and (now.date() < FIRST or now.weekday() != 4 or now.time() < dt.time(9, 5)):
-        return 0
+    date = args.resume or args.retry_collection or now.date()
     root = args.state_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     with (root / 'run.lock').open('a+') as lock:
         try:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
         except BlockingIOError:
+            print(json.dumps({'date': date.isoformat(), 'status': 'busy', 'thread_action': 'keep-open'}))
             return 0
-        config = json.loads((root / 'config.json').read_text())
         if args.preflight:
+            config = json.loads((root / 'config.json').read_text())
             print(json.dumps(preflight(root, config, args.preflight), ensure_ascii=False))
         else:
-            tick(root, config, args.resume or now.date(), bool(args.resume))
+            if not args.resume and not args.retry_collection and (date < FIRST or date.weekday() != 4 or now.time() < dt.time(9, 5)):
+                status = 'not-due'
+            else:
+                config = json.loads((root / 'config.json').read_text())
+                try:
+                    status = tick(root, config, date, bool(args.resume), bool(args.retry_collection), now)
+                except Exception:
+                    print(json.dumps(thread_outcome(root, date, 'failed'), ensure_ascii=False))
+                    raise
+            print(json.dumps(thread_outcome(root, date, status), ensure_ascii=False))
     return 0
 
 
