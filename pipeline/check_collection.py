@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 STRINGS = ('genre', 'name', 'area', 'desc', 'url', 'period', 'venue', 'reservation',
            'kind', 'period_note', 'url_status', 'url_note', 'source_checked_at', 'source_evidence', 'venue_status', 'venue_evidence')
 NONEMPTY = ('genre', 'name', 'area', 'desc', 'url', 'venue', 'kind', 'source_evidence')
+WEEKDAY_GROUP = r'[月火水木金土日祝][月火水木金土日祝曜]*'
+WEEKDAY_SUFFIX = re.compile(rf'{WEEKDAY_GROUP}(?:[・〜～~]{WEEKDAY_GROUP})*(?:開催|限定|のみ)?')
 
 
 def canonical_url(url):
@@ -32,6 +34,10 @@ def period_intervals(text, note=''):
             tail = re.sub(r'^[（(][^）)]*[）)]', '', part[first.end():]).strip()
             last = re.match(r'([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日', tail)
             if last:
+                # 曜日だけなら会期は延びない。追加開催などの未対応の末尾は終了の根拠にしない。
+                suffix = tail[last.end():].strip()
+                if suffix and not WEEKDAY_SUFFIX.fullmatch(suffix):
+                    return None
                 separator, yy, mm, dd = last.groups()
                 end = dt.date(int(yy or year), int(mm or first[2]), int(dd))
                 if not yy and end < start:
