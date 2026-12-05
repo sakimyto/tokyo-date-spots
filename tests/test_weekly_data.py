@@ -42,6 +42,15 @@ def below_minimum(data, accepted):
 
 
 class WeeklyDataTests(unittest.TestCase):
+    def test_retains_a_row_with_an_additional_period_in_the_suffix(self):
+        from test_pipeline import candidate
+        row = {**candidate(), 'period': '2026年11月1日〜2026年11月29日 金土日祝(別途12/26〜12/31も開催)'}
+        evidence = {'date': '2026-12-04', 'accepted': [], 'removals': []}
+        self.assertEqual(verify([row], [row], evidence, require_minimum=False), (0, 0))
+        ended = {**row, 'period': '2026年11月1日〜2026年11月29日 金土日祝'}
+        with self.assertRaisesRegex(AssertionError, '^NO_EXPIRED$'):
+            verify([ended], [ended], evidence, require_minimum=False)
+
     def test_all_rows_and_detector_controls(self):
         path = sorted((ROOT / 'pipeline').glob('weekly-evidence-????-??-??.json'))[-1]
         evidence = json.loads(path.read_text())
