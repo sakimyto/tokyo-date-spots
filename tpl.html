@@ -142,20 +142,20 @@ function inPeriod(d,t){return !!(d._rs&&d._rs.some(function(r){return r[0]<=t&&t
 function isNow(d,t){t=t||tokyoToday();return inPeriod(d,t)&&opensOn(d.period_note,t);}
 function isSoon(d,t){t=t||tokyoToday();return !!(d._rs&&!inPeriod(d,t)&&d._rs.some(function(r){return t<r[0];}));}
 function nextStart(d,t){return d._rs.find(function(r){return t<r[0];})[0];}
-function noteMayExtend(note,end){
+function noteMayExtend(note,start,end){
   note=note||'';
   if(/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note))return true;
   var text=note.replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g,'$1年$2月$3日').replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g,'$1月$2日');
-  var ey=end.getFullYear(), em=end.getMonth()+1;
-  return Array.from(text.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*[・〜～~]\s*\d{1,2}\s*日)*)/g)).some(function(match){
-    var month=+match[2], first=+match[3], y=match[1]?+match[1]:ey+(em>=11&&month<=2?1:0);
+  var ey=end.getFullYear(), em=end.getMonth()+1, sy=start.getFullYear(), sm=start.getMonth()+1;
+  return Array.from(text.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*[・〜～~]\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)).some(function(match){
+    var month=+match[2], first=+match[3], y=match[1]?+match[1]:sy!==ey&&month>=sm?sy:ey+(em>=11&&month<=2?1:0);
     return [first].concat((match[4].match(/\d+/g)||[]).map(Number)).some(function(d){
       var date=new Date(y,month-1,d);
       return d<first||date.getFullYear()!==y||date.getMonth()+1!==month||date.getDate()!==d||date>end;
     });
   });
 }
-function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&!noteMayExtend(d.period_note,d._r[1]));}
+function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&!noteMayExtend(d.period_note,d._r[0],d._r[1]));}
 function daysTo(a,t){var x=new Date(a.getFullYear(),a.getMonth(),a.getDate()),y=new Date(t.getFullYear(),t.getMonth(),t.getDate());return Math.round((x-y)/864e5);}
 var st={g:"話題",q:"",a:"",fav:false,now:false,soon:false,ended:false,baby:false,rain:false};
 function readHash(){var h=location.hash.replace(/^#/,"");var p=new URLSearchParams(h);

@@ -194,6 +194,7 @@ MARK.update({'ended':'old', 'keep':'new'})
             ('2026年11月1日〜2026年11月29日', '12月26日・27日は同会場で開催', False),
             ('2026年11月1日〜2026年11月29日', '12月26日・27日の公演あり', False),
             ('2026年11月1日〜2026年11月29日', '11月25日〜30日', False),
+            ('2026年11月1日〜2026年11月29日', '11/29〜30に公演あり', False),
             ('2026年11月1日〜2026年11月29日', '2026-12-26', False),
             ('2026年11月1日〜2026年11月29日', '12/26から1/3まで上映', False),
             ('2026年11月1日〜2026年11月29日', '開催：12 月 26 日', False),
@@ -221,6 +222,17 @@ MARK.update({'ended':'old', 'keep':'new'})
         self.assertIsNone(collection.period_end(period, note))
         self.assertIsNone(collection.period_end(period, note, venue='東京国際フォーラム'))
         self.assertEqual(collection.period_end(period, note, venue='東京ガーデンシアター'), dt.date(2026, 11, 30))
+        self.assertEqual(collection.period_end(
+            '2026年12月13日 1日のみ',
+            '同じ第九は12/18東京オペラシティ コンサートホール、12/19サントリーホールでも公演(公式一覧)。未就学児の可否は記載なし',
+            venue='Bunkamura オーチャードホール',
+        ), dt.date(2026, 12, 13))
+
+    def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
+        self.assertEqual(collection.period_end(
+            '2026年12月29日〜2027年1月18日',
+            '12/29・30は10:30開場、12/31は18:00閉場',
+        ), dt.date(2027, 1, 18))
 
 
 class MigrationTests(unittest.TestCase):

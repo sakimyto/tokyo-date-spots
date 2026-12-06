@@ -19,11 +19,12 @@ POSSIBLE_EXTRA_RUN = re.compile(
     r'別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定'
 )
 NOTE_DATE = re.compile(
-    r'(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*[・〜～~]\s*\d{1,2}\s*日)*)'
+    r'(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日'
+    r'((?:\s*[・〜～~]\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
 )
 NAMED_VENUE_SHOW = re.compile(
-    r'\d{4}年\d{1,2}月\d{1,2}日[〜～~]\d{1,2}日に'
-    r'([^。；;\n]{2,80}(?:ホール[0-9A-Za-z]*|シアター|劇場|会館))公演もあり'
+    r'\s*に?([^。、,；;\n]{2,80}(?:ホール[0-9A-Za-z]*|シアター|劇場|会館))'
+    r'(?:で?も?公演(?:もあり|[（(]公式一覧[）)])?)?[、,]?\s*'
 )
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
@@ -75,27 +76,34 @@ def period_bounds(text, note=''):
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
 
 
-def note_may_extend(note, end, venue=''):
+def note_may_extend(note, start, end, venue=''):
     def venue_key(name):
         return ''.join(unicodedata.normalize('NFKC', name).split()).casefold()
 
     listed_venue = venue_key(venue)
     for clause in re.split(r'[。；;\n]', note):
-        other_show = NAMED_VENUE_SHOW.fullmatch(clause.strip())
-        if listed_venue and other_show:
-            other_venue = venue_key(other_show[1])
-            if not other_venue.startswith(('同', '本', '当', '会場')) and (
-                listed_venue not in other_venue and other_venue not in listed_venue
-            ):
-                continue
         dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', clause)
         dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
-        for year, month, day, relative_days in NOTE_DATE.findall(dates):
+        mentions = list(NOTE_DATE.finditer(dates))
+        for index, match in enumerate(mentions):
+            year, month, day, relative_days = match.groups()
             month, first = int(month), int(day)
-            # An unqualified January/February date after a year-end schedule may be next year.
-            y = int(year) if year else end.year + int(end.month >= 11 and month <= 2)
+            following = list(map(int, re.findall(r'\d{1,2}', relative_days)))
+            end_of_location = mentions[index + 1].start() if index + 1 < len(mentions) else len(dates)
+            other_show = NAMED_VENUE_SHOW.fullmatch(dates[match.end():end_of_location])
+            if listed_venue and other_show:
+                other_venue = venue_key(other_show[1])
+                if not other_venue.startswith(('同', '本', '当', '会場')) and (
+                    listed_venue not in other_venue and other_venue not in listed_venue
+                ):
+                    continue
+            if year:
+                y = int(year)
+            elif start.year != end.year and month >= start.month:
+                y = start.year
+            else:
+                y = end.year + int(end.month >= 11 and month <= 2)
             try:
-                following = list(map(int, re.findall(r'\d{1,2}', relative_days)))
                 if any(d < first or dt.date(y, month, d) > end for d in [first, *following]):
                     return True
             except ValueError:
@@ -120,7 +128,7 @@ def period_end(text, note='', *, venue=''):
             return end
         return None
     bounds = period_bounds(text, note)
-    return bounds[1] if bounds and not note_may_extend(note, bounds[1], venue) else None
+    return bounds[1] if bounds and not note_may_extend(note, *bounds, venue) else None
 
 
 def period_phase(text, date, note=''):
