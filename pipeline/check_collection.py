@@ -12,6 +12,9 @@ STRINGS = ('genre', 'name', 'area', 'desc', 'url', 'period', 'venue', 'reservati
 NONEMPTY = ('genre', 'name', 'area', 'desc', 'url', 'venue', 'kind', 'source_evidence')
 WEEKDAY_GROUP = r'[月火水木金土日祝][月火水木金土日祝曜]*'
 WEEKDAY_SUFFIX = re.compile(rf'{WEEKDAY_GROUP}(?:[・〜～~]{WEEKDAY_GROUP})*(?:開催|限定|のみ)?')
+CLOCK = r'(?:[01]?\d|2[0-3]):[0-5]\d'
+HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
+POSSIBLE_EXTRA_RUN = re.compile(r'別途|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日も(?:開催|公演|上映)')
 
 
 def canonical_url(url):
@@ -45,7 +48,9 @@ def period_intervals(text, note=''):
                 if end < start:
                     return None
                 intervals.extend([(start, start), (end, end)] if separator == '・' else [(start, end)])
-            elif not tail.startswith('まで') and ('1日のみ' in tail + note or tail == 'のみ'):
+            elif tail in ('のみ', '1日のみ') or (
+                note.strip() == '1日のみ' and (not tail or HOURS_ONLY.fullmatch(tail))
+            ):
                 intervals.append((start, start))
             else:
                 return None
@@ -60,6 +65,9 @@ def period_bounds(text, note=''):
 
 
 def period_end(text, note=''):
+    # An explicit additional run leaves the end unconfirmed until represented in the schedule.
+    if POSSIBLE_EXTRA_RUN.search(note):
+        return None
     # An explicit end date can prove expiry without implying a start or active interval.
     until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)
     if until:

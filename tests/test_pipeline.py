@@ -185,6 +185,24 @@ MARK.update({'ended':'old', 'keep':'new'})
                 self.assertEqual(len(report['rejected_removals']), int(not ended))
                 self.assertIsNone(collection.period_phase(row['period'], day, note))
 
+    def test_expiry_uses_date_shape_and_does_not_discard_additional_runs(self):
+        day = dt.date(2026, 12, 4)
+        for period, note, ended in [
+            ('2026年11月1日〜2026年11月29日', '別途12月26日〜12月31日も開催', False),
+            ('2026年11月1日〜2026年11月29日', '会期延長の詳細は公式案内', False),
+            ('2026年11月30日開業', 'オープン記念配布は1日のみ', False),
+            ('2026年11月30日公開', '1日のみ', False),
+            ('2026年11月30日 10:00〜17:00', '1日のみ', True),
+            ('2026年11月30日 1日のみ', '上映は時間指定', True),
+        ]:
+            with self.subTest(period=period, note=note):
+                row = {**candidate(), 'period': period, 'period_note': note}
+                removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+                removal['reason'] = '会期終了'
+                report = collection.validate([], [removal], [row], day)
+                self.assertEqual(len(report['removals']), int(ended))
+                self.assertEqual(len(report['rejected_removals']), int(not ended))
+
 
 class MigrationTests(unittest.TestCase):
     def test_rebuild_oracle_idempotence_and_broken_sync(self):
