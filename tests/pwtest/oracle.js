@@ -85,7 +85,24 @@ function phase(row, date) {
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
   if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
-  return now > Math.max(...ranges.map(r=>r[1])) ? 'ended' : 'soon';
+  const end = Math.max(...ranges.map(r=>r[1]));
+  if (now <= end) return 'soon';
+  const note = row.period_note || '';
+  if (/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note)) return 'unknown';
+  const calendar = note
+    .replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g, '$1年$2月$3日')
+    .replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1月$2日');
+  for (const [, year, month, day, rest] of calendar.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*[・〜～~]\s*\d{1,2}\s*日)*)/g)) {
+    const endYear = Math.floor(end / 10000);
+    const endMonth = Math.floor(end / 100) % 100;
+    const y = year ? +year : endYear + Number(endMonth >= 11 && +month <= 2);
+    try {
+      for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
+        if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
+      }
+    } catch {return 'unknown';}
+  }
+  return 'ended';
 }
 
 function prefecture(area) {

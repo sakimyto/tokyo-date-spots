@@ -192,6 +192,9 @@ MARK.update({'ended':'old', 'keep':'new'})
             ('2026年11月1日〜2026年11月29日', '12月26日と27日にも開催', False),
             ('2026年11月1日〜2026年11月29日', '次回は12月26日〜31日、同会場で開催予定', False),
             ('2026年11月1日〜2026年11月29日', '12月26日・27日は同会場で開催', False),
+            ('2026年11月1日〜2026年11月29日', '12月26日・27日の公演あり', False),
+            ('2026年11月1日〜2026年11月29日', '11月25日〜30日', False),
+            ('2026年11月1日〜2026年11月29日', '2026-12-26', False),
             ('2026年11月1日〜2026年11月29日', '12/26から1/3まで上映', False),
             ('2026年11月1日〜2026年11月29日', '開催：12 月 26 日', False),
             ('2026年11月1日〜2026年11月29日', '同会場で12/26に公演', False),
@@ -211,6 +214,13 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [row], day)
                 self.assertEqual(len(report['removals']), int(ended))
                 self.assertEqual(len(report['rejected_removals']), int(not ended))
+
+    def test_dated_performance_at_an_explicitly_different_venue(self):
+        period = '2026年11月28日〜2026年11月30日'
+        note = '2027年2月18日〜21日に東京国際フォーラム ホールA公演もあり'
+        self.assertIsNone(collection.period_end(period, note))
+        self.assertIsNone(collection.period_end(period, note, venue='東京国際フォーラム'))
+        self.assertEqual(collection.period_end(period, note, venue='東京ガーデンシアター'), dt.date(2026, 11, 30))
 
 
 class MigrationTests(unittest.TestCase):

@@ -134,3 +134,17 @@ test('未対応の会期末尾条件を開催中にも終了にも使わない',
   for (const date of ['2026-11-06', '2026-11-30'])
     assert.equal(phase({period, period_note:''}, date), 'permanent');
 });
+
+test('補足に会期後の日付があれば通常一覧に残す', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const start = tpl.includes('function noteMayExtend(') ? tpl.indexOf('function noteMayExtend(') : tpl.indexOf('function isEnded(');
+  const actual = tpl.slice(start, tpl.indexOf('function daysTo('));
+  const period = '2026年11月1日〜2026年11月29日';
+  for (const note of ['12月26日・27日は同会場で開催', '12月26日・27日の公演あり', '11月25日〜30日', '2026-12-26']) {
+    const item = '{_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:note}';
+    assert.equal(runInNewContext(actual + 'isEnded(' + item + ', new Date(2026,11,26,12))', {note}), false, note);
+    assert.equal(phase({period, period_note:note}, '2026-12-26'), 'unknown', note);
+  }
+});

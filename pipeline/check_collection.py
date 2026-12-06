@@ -4,6 +4,7 @@ import datetime as dt
 import json
 from pathlib import Path
 import re
+import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,8 +18,13 @@ HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
 POSSIBLE_EXTRA_RUN = re.compile(
     r'別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定'
 )
-NOTE_DATE = re.compile(r'(?:(\d{4})\s*[年/]\s*)?(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|/\s*(\d{1,2}))')
-NOTE_PROGRAM = re.compile(r'開催|上映|上演|実施|同(?:じ)?会場.*公演')
+NOTE_DATE = re.compile(
+    r'(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*[・〜～~]\s*\d{1,2}\s*日)*)'
+)
+NAMED_VENUE_SHOW = re.compile(
+    r'\d{4}年\d{1,2}月\d{1,2}日[〜～~]\d{1,2}日に'
+    r'([^。；;\n]{2,80}(?:ホール[0-9A-Za-z]*|シアター|劇場|会館))公演もあり'
+)
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
 
@@ -69,23 +75,35 @@ def period_bounds(text, note=''):
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
 
 
-def note_may_extend(note, end):
+def note_may_extend(note, end, venue=''):
+    def venue_key(name):
+        return ''.join(unicodedata.normalize('NFKC', name).split()).casefold()
+
+    listed_venue = venue_key(venue)
     for clause in re.split(r'[。；;\n]', note):
-        if not NOTE_PROGRAM.search(clause):
-            continue
-        for year, month, japanese_day, slash_day in NOTE_DATE.findall(clause):
-            month = int(month)
+        other_show = NAMED_VENUE_SHOW.fullmatch(clause.strip())
+        if listed_venue and other_show:
+            other_venue = venue_key(other_show[1])
+            if not other_venue.startswith(('同', '本', '当', '会場')) and (
+                listed_venue not in other_venue and other_venue not in listed_venue
+            ):
+                continue
+        dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', clause)
+        dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
+        for year, month, day, relative_days in NOTE_DATE.findall(dates):
+            month, first = int(month), int(day)
             # An unqualified January/February date after a year-end schedule may be next year.
             y = int(year) if year else end.year + int(end.month >= 11 and month <= 2)
             try:
-                if dt.date(y, month, int(japanese_day or slash_day)) > end:
+                following = list(map(int, re.findall(r'\d{1,2}', relative_days)))
+                if any(d < first or dt.date(y, month, d) > end for d in [first, *following]):
                     return True
             except ValueError:
                 return True
     return False
 
 
-def period_end(text, note=''):
+def period_end(text, note='', *, venue=''):
     # An explicit additional run leaves the end unconfirmed until represented in the schedule.
     if POSSIBLE_EXTRA_RUN.search(text) or POSSIBLE_EXTRA_RUN.search(note):
         return None
@@ -102,7 +120,7 @@ def period_end(text, note=''):
             return end
         return None
     bounds = period_bounds(text, note)
-    return bounds[1] if bounds and not note_may_extend(note, bounds[1]) else None
+    return bounds[1] if bounds and not note_may_extend(note, bounds[1], venue) else None
 
 
 def period_phase(text, date, note=''):
@@ -147,7 +165,7 @@ def validate(additions, removals, baseline, date):
                 raise ValueError('kindはイベントまたは常設が必要')
             if row['kind'] == 'イベント' and not row['period'].strip():
                 raise ValueError('イベントの会期がない')
-            end = period_end(row['period'], row.get('period_note', ''))
+            end = period_end(row['period'], row.get('period_note', ''), venue=row.get('venue', ''))
             if end and end < date:
                 raise ValueError('追加候補の会期が終了済み')
             name, url = row['name'].strip(), canonical_url(row['url'])
@@ -171,7 +189,7 @@ def validate(additions, removals, baseline, date):
             old = existing.get(key)
             if not old or old['period'] != row['period'] or canonical_url(old['url']) != canonical_url(row['url']):
                 raise ValueError('既存行の会期・URLと一致しない')
-            end = period_end(row['period'], old.get('period_note', ''))
+            end = period_end(row['period'], old.get('period_note', ''), venue=old.get('venue', ''))
             if not end or end >= date or old.get('kind') == '常設':
                 raise ValueError('終了確定の期間イベントではない（常設・開業日・当日以降終了を保持）')
             if key in removed_keys:

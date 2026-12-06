@@ -17,7 +17,7 @@ def verify(data, baseline, evidence, *, require_minimum=True):
     old, new = {key(row): row for row in baseline}, {key(row): row for row in data}
     date = dt.date.fromisoformat(evidence['date'])
     assert len(new) == len(data), 'UNIQUE'
-    assert not any((end := collection.period_end(row['period'], row.get('period_note', ''))) and end < date for row in data), 'NO_EXPIRED'
+    assert not any((end := collection.period_end(row['period'], row.get('period_note', ''), venue=row.get('venue', ''))) and end < date for row in data), 'NO_EXPIRED'
     assert old.keys() - new.keys() == {key(row) for row in evidence['removals']}, 'KEEP'
     corrections = {key(row): row['fields'] for row in evidence.get('corrections', [])}
     assert all({**old[k], **corrections.get(k, {})} == new[k] for k in old.keys() & new.keys()), 'KEEP_FIELDS'
