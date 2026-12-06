@@ -67,9 +67,13 @@ def period_end(text, note=''):
     until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)
     if until:
         try:
-            return dt.date(*map(int, until.groups()))
+            end = dt.date(*map(int, until.groups()))
         except ValueError:
-            pass
+            return None
+        # A note may add another run. Accept only an exact restatement of the same end.
+        note = note.strip().replace('（', '(').replace('）', ')')
+        if not note or note == f'終了が近い({end.month}/{end.day}まで)':
+            return end
     return None
 
 

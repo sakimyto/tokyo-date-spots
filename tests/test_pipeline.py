@@ -168,6 +168,21 @@ MARK.update({'ended':'old', 'keep':'new'})
                 self.assertEqual(len(report['removals']), int(ended))
                 self.assertEqual(len(report['rejected_removals']), int(not ended))
 
+    def test_end_only_does_not_ignore_unclear_or_conflicting_notes(self):
+        day = dt.date(2026, 12, 4)
+        for note, ended in [
+            ('', True), ('終了が近い(11/30まで)', True), ('終了が近い（11/30まで）', True),
+            ('終了が近い(12/31まで)', False), ('別途12月26日〜12月31日も開催', False),
+            ('日程は公式案内を確認', False),
+        ]:
+            with self.subTest(note=note):
+                row = {**candidate(), 'period': '2026年11月30日まで', 'period_note': note}
+                removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+                removal['reason'] = '会期終了'
+                report = collection.validate([], [removal], [row], day)
+                self.assertEqual(len(report['removals']), int(ended))
+                self.assertEqual(len(report['rejected_removals']), int(not ended))
+
 
 class MigrationTests(unittest.TestCase):
     def test_rebuild_oracle_idempotence_and_broken_sync(self):
