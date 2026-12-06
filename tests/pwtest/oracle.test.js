@@ -90,6 +90,18 @@ test('公開テンプレートの休業日ガードを無効にすると閉業�
   assert.equal(runInNewContext(actual.replace(guard, '') + prefix + call), true);
 });
 
+test('休映日は開催中から外し、翌日の上映を残す', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const actual = tpl.slice(tpl.indexOf('function opensOn('), tpl.indexOf('var tokyoCalendar='));
+  const row = {period: '2026年12月15日〜2026年12月27日', period_note: '休映日「12月21日(月)」。上映時間は公式PDFで案内(未確認)'};
+  for (const [day, isOpen] of [[21, false], [22, true]]) {
+    assert.equal(runInNewContext(actual + 'opensOn(note, new Date(2026,11,day,12))', {note: row.period_note, day}), isOpen);
+    assert.equal(phase(row, '2026-12-' + day), isOpen ? 'now' : 'unknown');
+  }
+});
+
 test('未対応の会期末尾条件を開催中にも終了にも使わない', () => {
   const period = '2026年11月1日〜2026年11月29日 月曜休館';
   for (const date of ['2026-11-06', '2026-11-30'])

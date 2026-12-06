@@ -45,7 +45,7 @@ def period_intervals(text, note=''):
                 if end < start:
                     return None
                 intervals.extend([(start, start), (end, end)] if separator == '・' else [(start, end)])
-            elif '1日のみ' in tail + note or tail == 'のみ':
+            elif not tail.startswith('まで') and ('1日のみ' in tail + note or tail == 'のみ'):
                 intervals.append((start, start))
             else:
                 return None
@@ -60,9 +60,6 @@ def period_bounds(text, note=''):
 
 
 def period_end(text, note=''):
-    bounds = period_bounds(text, note)
-    if bounds:
-        return bounds[1]
     # An explicit end date can prove expiry without implying a start or active interval.
     until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)
     if until:
@@ -74,7 +71,9 @@ def period_end(text, note=''):
         note = note.strip().replace('（', '(').replace('）', ')')
         if not note or note == f'終了が近い({end.month}/{end.day}まで)':
             return end
-    return None
+        return None
+    bounds = period_bounds(text, note)
+    return bounds[1] if bounds else None
 
 
 def period_phase(text, date, note=''):

@@ -114,14 +114,14 @@ function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
   }return out.sort(function(a,b){return a[0]-b[0];});}
 D.forEach(function(d){d._rs=ranges(d.period,d.period_note);d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];});
 function opensOn(note,t){
-  var restricted=/休(?:館|園|場|業|催|演|止|み)|定休日|非開催|開催なし|除外日/;
-  var word='(?:休館|休園|休場|休業|休催|休演|休止|休み|非開催|開催なし)';
+  var restricted=/休(?:館|園|場|業|催|演|映|止|み)|定休日|非開催|開催なし|除外日/;
+  var word='(?:休館|休園|休場|休業|休催|休演|休映|休止|休み|非開催|開催なし)';
   var weekday=new RegExp('^(?:毎週)?([日月火水木金土])曜(?:日)?は?'+word+'$');
   var dated=new RegExp('^(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日((?:・\\d{1,2}日)*)は?'+word+'$');
   return (note||'').split(/[。；;]/).map(function(part){return part.trim();}).filter(function(part){return restricted.test(part);}).every(function(part){
     var w=weekday.exec(part);
     if(w)return '日月火水木金土'[t.getDay()]!==w[1];
-    var m=dated.exec(part);
+    var m=dated.exec(part.replace(/^休映日「((?:\d{4}年)?\d{1,2}月\d{1,2}日)(?:\([日月火水木金土]\)|（[日月火水木金土]）)?」$/, '$1は休映'));
     if(!m)return false;
     var y=+(m[1]||t.getFullYear()),month=+m[2];
     return [m[3]].concat(Array.from(m[4].matchAll(/(\d{1,2})日/g),function(match){return match[1];})).every(function(n){

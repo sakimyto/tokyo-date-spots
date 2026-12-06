@@ -173,6 +173,7 @@ MARK.update({'ended':'old', 'keep':'new'})
         for note, ended in [
             ('', True), ('終了が近い(11/30まで)', True), ('終了が近い（11/30まで）', True),
             ('終了が近い(12/31まで)', False), ('別途12月26日〜12月31日も開催', False),
+            ('1日のみ。別途12月26日〜12月31日も開催', False),
             ('日程は公式案内を確認', False),
         ]:
             with self.subTest(note=note):
@@ -182,6 +183,7 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [row], day)
                 self.assertEqual(len(report['removals']), int(ended))
                 self.assertEqual(len(report['rejected_removals']), int(not ended))
+                self.assertIsNone(collection.period_phase(row['period'], day, note))
 
 
 class MigrationTests(unittest.TestCase):

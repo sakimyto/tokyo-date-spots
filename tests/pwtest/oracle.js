@@ -51,12 +51,15 @@ function bounds(period = '', note = '') {
 function confirmedOpen(note = '', date) {
   const day = Number(date.replaceAll('-', ''));
   const weekday = '日月火水木金土'[new Date(date + 'T00:00:00Z').getUTCDay()];
-  const flags = /休[館園場業催演止み]|定休日|非開催|開催なし|除外日/;
-  const ending = /(?:休[館園場業催演止み]|非開催|開催なし)$/;
+  const flags = /休[館園場業催演映止み]|定休日|非開催|開催なし|除外日/;
+  const ending = /(?:休[館園場業催演映止み]|非開催|開催なし)$/;
   for (const text of note.split(/[。；;]/)) {
     const line = text.trim();
     if (!flags.test(line)) continue;
-    const condition = line.replace(ending, '').replace(/は$/, '');
+    const screening = /^休映日「([^」]+)」$/.exec(line);
+    const condition = screening
+      ? screening[1].replace(/(?:\([日月火水木金土]\)|（[日月火水木金土]）)$/, '')
+      : line.replace(ending, '').replace(/は$/, '');
     if (condition === line) return false;
     const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);
     if (repeat) {if (repeat[1] === weekday) return false; continue;}
