@@ -100,6 +100,8 @@ test('明記された休映日・休館日だけを開催中から外す', () =>
       [['2026-12-21', false], ['2026-12-22', true]]],
     ['2027年2月5日〜2027年2月21日', '「休館日：2月8日（月）および15日（月）」',
       [['2027-02-07', true], ['2027-02-08', false], ['2027-02-09', true], ['2027-02-15', false], ['2027-02-16', true]]],
+    ['2026年12月29日〜2027年1月18日', '「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00',
+      [['2026-12-29', true], ['2027-01-01', false], ['2027-01-02', false], ['2027-01-03', true]]],
   ];
   for (const [period, note, days] of calendar) {
     for (const [day, isOpen] of days) {
@@ -107,6 +109,21 @@ test('明記された休映日・休館日だけを開催中から外す', () =>
       assert.equal(runInNewContext(actual + 'opensOn(note, new Date(y,m-1,d,12))', {note, y, m, d}), isOpen, day);
       assert.equal(phase({period, period_note: note}, day), isOpen ? 'now' : 'unknown');
     }
+  }
+});
+
+test('曜日以外の開始日注記や公開日は終了判定に使わない', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const actual = tpl.slice(tpl.indexOf('function ranges('), tpl.indexOf('D.forEach(function(d){d._rs'));
+  for (const [period, note] of [
+    ['2026年11月1日(別途12月26日〜12月31日も開催)〜2026年11月29日', ''],
+    ['2026年11月30日公開', '1日のみ'],
+    ['2026年11月30日開業', '配布は1日のみ'],
+  ]) {
+    assert.equal(runInNewContext(actual + 'ranges(period, note)', {period, note}), null);
+    assert.equal(phase({period, period_note: note}, '2026-12-04'), 'permanent');
   }
 });
 

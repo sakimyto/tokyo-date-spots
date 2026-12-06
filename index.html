@@ -102,14 +102,14 @@ function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
     if(!m||!(m[1]||year))return null;year=+(m[1]||year);
     var month=+m[2],day=+m[3],s=new Date(year,month-1,day);
     if(s.getFullYear()!==year||s.getMonth()!==month-1||s.getDate()!==day)return null;
-    var tail=part.slice(m[0].length).replace(/^[（(][^）)]*[）)]/,'').trim();
+    var tail=part.slice(m[0].length).replace(/^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)/,'').trim();
     var e=/^([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日/.exec(tail);
     if(e){if(e[0]!==tail)return null;var ey=e[2]?+e[2]:year,em=e[3]?+e[3]:month,ed=+e[4],end=new Date(ey,em-1,ed,23,59,59,999);
       if(end.getFullYear()!==ey||end.getMonth()!==em-1||end.getDate()!==ed)return null;
       if(!e[2]&&end<s)end=new Date(ey+1,em-1,ed,23,59,59,999);if(end<s)return null;
       if(e[1]==='・'){out.push([s,new Date(year,month-1,day,23,59,59,999)]);out.push([new Date(end.getFullYear(),end.getMonth(),ed),end]);}
       else out.push([s,end]);
-    }else if((tail+(n||'')).includes('1日のみ')||tail==='のみ')out.push([s,new Date(year,month-1,day,23,59,59,999)]);
+    }else if(tail==='のみ'||tail==='1日のみ'||((n||'').trim()==='1日のみ'&&(!tail||/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail))))out.push([s,new Date(year,month-1,day,23,59,59,999)]);
     else return null;
   }return out.sort(function(a,b){return a[0]-b[0];});}
 D.forEach(function(d){d._rs=ranges(d.period,d.period_note);d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];});
@@ -122,8 +122,8 @@ function opensOn(note,t){
     var w=weekday.exec(part);
     if(w)return '日月火水木金土'[t.getDay()]!==w[1];
     var label=/^(休[館園場業催演映止])日(?:[：:]\s*(.+)|「([^」]+)」)$/.exec(part.replace(/^「(.*)」$/, '$1'));
-    var clause=label?(label[2]||label[3]).replace(/\([日月火水木金土]\)|（[日月火水木金土]）/g, '').replace(/\s*(?:および|及び|と|、)\s*/g, '・').trim()+'は'+label[1]:part;
-    var m=dated.exec(clause);
+    var clause=label?(label[2]||label[3]).trim()+'は'+label[1]:part.replace(/^「|」$/g,'');
+    var m=dated.exec(clause.replace(/\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）/g,'').replace(/\s*(?:および|及び|と|、)\s*/g,'・'));
     if(!m)return false;
     var y=+(m[1]||t.getFullYear()),month=+m[2];
     return [m[3]].concat(Array.from(m[4].matchAll(/(\d{1,2})日/g),function(match){return match[1];})).every(function(n){

@@ -19,14 +19,17 @@ function dateNumber(year, month, day) {
 function intervals(period = '', note = '') {
   let year;
   const result = [];
-  for (const part of period.split('、')) {
+  for (const original of period.split('、')) {
+    const part = original.replace(/(^\s*(?:\d{4}年)?\d{1,2}月\d{1,2}日)(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)/, '$1');
     const tokens = [...part.replace('1日のみ', '').matchAll(/(?:(\d{4})年)?(?:(\d+)月)?(\d+)日/g)].slice(0, 2);
     const first = tokens[0];
     if (!first || !first[2] || (!first[1] && !year) || part.slice(0, first.index).trim()) return null;
     year = Number(first[1] || year);
     const start = dateNumber(year, Number(first[2]), Number(first[3]));
     if (tokens.length === 1) {
-      if (!(part + note).includes('1日のみ') && !part.endsWith('のみ')) return null;
+      const tail = part.slice(first.index + first[0].length).trim();
+      const hasClockOnly = /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail);
+      if (!['のみ', '1日のみ'].includes(tail) && !(note.trim() === '1日のみ' && (!tail || hasClockOnly))) return null;
       result.push([start, start]);
     } else if (tokens.length === 2) {
       const last = tokens[1];
@@ -58,12 +61,11 @@ function confirmedOpen(note = '', date) {
     if (!flags.test(line)) continue;
     const dates = /^「?休[館園場業催演映止]日[：:]([^」]+)」?$/.exec(line)
       || /^休[館園場業催演映止]日「([^」]+)」$/.exec(line);
-    const condition = dates
-      ? dates[1].trim()
-        .replace(/(?:\([日月火水木金土]\)|（[日月火水木金土]）)/g, '')
-        .split(/\s*(?:および|及び|と|、)\s*/).join('・')
-      : line.replace(ending, '').replace(/は$/, '');
-    if (condition === line) return false;
+    const unquoted = line.replace(/^「|」$/g, '');
+    if (!dates && !ending.test(unquoted)) return false;
+    const condition = (dates ? dates[1] : unquoted.replace(ending, '').replace(/は$/, '')).trim()
+      .replace(/\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）/g, '')
+      .split(/\s*(?:および|及び|と|、)\s*/).join('・');
     const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);
     if (repeat) {if (repeat[1] === weekday) return false; continue;}
     const [start, ...remaining] = condition.split('・');
