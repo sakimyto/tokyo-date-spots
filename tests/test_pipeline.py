@@ -248,6 +248,19 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [stale], next_day)
                 self.assertEqual(report['removals'], [])
 
+    def test_new_year_period_does_not_promote_ticket_dates_to_performances(self):
+        row = {**candidate(), 'period': '2026年12月19日〜2027年2月7日',
+               'period_note': '友の会抽選は10/27 23:00締切・一般前売は11/15 10:00'}
+        removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+        removal['reason'] = '会期終了'
+        def can_remove(candidate_row, day):
+            return bool(collection.validate([], [removal], [candidate_row], day)['removals'])
+        self.assertFalse(can_remove(row, dt.date(2027, 2, 7)))
+        self.assertTrue(can_remove(row, dt.date(2027, 2, 8)))
+        for extra in ('。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演'):
+            with self.subTest(extra=extra):
+                self.assertFalse(can_remove({**row, 'period_note': row['period_note'] + extra}, dt.date(2027, 2, 8)))
+
     def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
         self.assertEqual(collection.period_end(
             '2026年12月29日〜2027年1月18日',

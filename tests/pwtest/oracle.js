@@ -101,7 +101,11 @@ function phase(row, date) {
     .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
     .replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g, '$1年$2月$3日')
     .replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1月$2日');
-  for (const [, year, month, day, rest] of calendar.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
+  const ticket = /^(?:友の会抽選|先行抽選|一般前売|一般発売|チケット発売)(?:は|[：:])\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?$/;
+  const relevant = calendar.split(/([。；;\n])/)
+    .map(clause => clause.split('・').map(part => part.trim()).every(part => ticket.test(part)) ? '' : clause)
+    .join('');
+  for (const [, year, month, day, rest] of relevant.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
     const endYear = Math.floor(end / 10000);
     const endMonth = Math.floor(end / 100) % 100;
     const firstYear = Math.floor(start / 10000);

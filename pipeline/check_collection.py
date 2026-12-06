@@ -22,6 +22,7 @@ NOTE_DATE = re.compile(
     r'((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
 )
 NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
+TICKET_NOTE = re.compile(r'(?:友の会抽選|先行抽選|一般前売|一般発売|チケット発売)(?:は|[：:])\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?')
 SCHEDULE_SOURCE_FIELDS = ('genre', 'name', 'venue', 'url', 'period', 'period_note')
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
@@ -77,6 +78,9 @@ def note_may_extend(note, start, end):
     for clause in re.split(r'[。；;\n]', note):
         dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', NOTE_WEEKDAY.sub('', clause))
         dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
+        # Omit only clauses whose fragments are all labeled ticket references.
+        if all(TICKET_NOTE.fullmatch(part.strip()) for part in dates.split('・')):
+            continue
         for match in NOTE_DATE.finditer(dates):
             year, month, day, relative_days = match.groups()
             month, first = int(month), int(day)

@@ -187,3 +187,24 @@ test('両第九は掲載会場の最終日まで表示し、別会場の日程�
     assert.notEqual(status(dates.replace('var verified=listedVenueRanges(d);','var verified=null;')), expected);
   }
 });
+
+test('年をまたぐ公演で前売日・抽選日を追加公演にしない', () => {
+  const {html} = require('./oracle');
+  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const row = {
+    period: '2026年12月19日〜2027年2月7日',
+    period_note: '友の会抽選は10/27 23:00締切・一般前売は11/15 10:00',
+  };
+  const extras = ['', '。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演'];
+  for (const extra of extras) {
+    const fixture = {...row, period_note: row.period_note + extra};
+    assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,1,7,12))', {D: [{...fixture}]}), false);
+    assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,1,8,12))', {D: [{...fixture}]}), !extra, extra);
+    assert.equal(phase(fixture, '2027-02-08'), extra ? 'unknown' : 'ended', extra);
+    if (!extra) {
+      const broken = dates.replace("return clause.split('・').every", "return false&&clause.split('・').every");
+      assert.notEqual(broken, dates);
+      assert.equal(runInNewContext(broken + 'isEnded(D[0], new Date(2027,1,8,12))', {D: [{...fixture}]}), false);
+    }
+  }
+});
