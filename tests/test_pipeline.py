@@ -145,6 +145,23 @@ MARK.update({'ended':'old', 'keep':'new'})
                 self.assertEqual(len(report['removals']), int(permitted))
                 self.assertEqual(len(report['rejected_removals']), int(not permitted))
 
+    def test_only_bounded_weekday_suffixes_can_confirm_an_end(self):
+        day = dt.date(2026, 12, 4)
+        for suffix, ended in [
+            ('', True), (' 土日祝開催', True), (' 木曜限定', True),
+            (' 木〜月曜・祝日', True), (' 土日祝のみ', True),
+            (' 金土日祝(別途12/26〜12/31も開催)', False),
+            (' 追加開催日は公式案内を確認', False), (' 月曜休館', False),
+        ]:
+            with self.subTest(suffix=suffix):
+                period = '2026年11月1日〜2026年11月29日' + suffix
+                row = {**candidate(), 'period': period}
+                removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+                removal['reason'] = '会期終了'
+                report = collection.validate([], [removal], [row], day)
+                self.assertEqual(len(report['removals']), int(ended))
+                self.assertEqual(len(report['rejected_removals']), int(not ended))
+
 
 class MigrationTests(unittest.TestCase):
     def test_rebuild_oracle_idempotence_and_broken_sync(self):
