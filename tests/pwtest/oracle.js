@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ROOT = path.resolve(process.env.SPOTS_ROOT || path.join(__dirname, '../..'));
 const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'spots.json'), 'utf8'));
+const schedules = JSON.parse(fs.readFileSync(path.join(ROOT, 'venue-schedules.json'), 'utf8'));
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const updated = html.match(/最終更新\s+(\d{4}-\d{2}-\d{2})/);
 const today = process.env.TEST_DATE || updated?.[1];
@@ -81,12 +82,18 @@ function confirmedOpen(note = '', date) {
 }
 
 function phase(row, date) {
-  const ranges = intervals(row.period, row.period_note);
+  const record = schedules.find(entry => Object.entries(entry.source).every(([key, value]) => row[key] === value));
+  const listed = record?.performances.filter(show => show.venue === row.venue);
+  const scoped = listed?.length > 0;
+  const ranges = scoped
+    ? listed.map(({start, end}) => [Number(start.replaceAll('-', '')), Number(end.replaceAll('-', ''))])
+    : intervals(row.period, row.period_note);
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
   if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
   const end = Math.max(...ranges.map(r=>r[1]));
   if (now <= end) return 'soon';
+  if (scoped) return 'ended';
   const start = Math.min(...ranges.map(r=>r[0]));
   const note = row.period_note || '';
   if (/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note)) return 'unknown';

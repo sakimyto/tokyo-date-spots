@@ -42,6 +42,9 @@ def check_sync(folder):
     embedded = json.loads(html.split('var D=', 1)[1].split(';\nD.forEach', 1)[0].replace('<\\/', '</'))
     if embedded != rows:
         raise AssertionError('HTML_SYNC')
+    embedded_schedules = json.loads(html.split('var venueSchedules=', 1)[1].split(';\n', 1)[0].replace('<\\/', '</'))
+    if embedded_schedules != json.loads((folder / 'venue-schedules.json').read_text()):
+        raise AssertionError('SCHEDULE_SYNC')
     return rows
 
 
@@ -218,27 +221,32 @@ MARK.update({'ended':'old', 'keep':'new'})
                 self.assertEqual(len(report['removals']), int(ended))
                 self.assertEqual(len(report['rejected_removals']), int(not ended))
 
-    def test_dated_performance_at_an_explicitly_different_venue(self):
-        period = '2026年11月28日〜2026年11月30日'
-        note = '2027年2月18日〜21日に東京国際フォーラム ホールA公演もあり'
-        self.assertIsNone(collection.period_end(period, note))
-        self.assertIsNone(collection.period_end(period, note, venue='東京国際フォーラム'))
-        self.assertEqual(collection.period_end(period, note, venue='東京ガーデンシアター'), dt.date(2026, 11, 30))
-        self.assertEqual(collection.period_end(
-            '2026年12月13日 1日のみ',
-            '同じ第九は12/18東京オペラシティ コンサートホール、12/19サントリーホールでも公演(公式一覧)。未就学児の可否は記載なし',
-            venue='Bunkamura オーチャードホール',
-        ), dt.date(2026, 12, 13))
-        self.assertIsNone(collection.period_end(
-            '2026年11月1日〜29日',
-            '11月30日 東京芸術劇場コンサートホールでも公演(公式一覧)',
-            venue='東京芸術劇場（池袋）',
-        ))
-        self.assertIsNone(collection.period_end(
-            '2026年11月1日〜29日',
-            '11/30 東京芸術劇場 プレイハウスでも公演(公式一覧)',
-            venue='東京芸術劇場 コンサートホール',
-        ))
+    def test_venue_spelling_in_unstructured_notes_cannot_prove_expiry(self):
+        row = {**candidate(), 'venue': '東京芸術劇場（コンサートホール）',
+               'period': '2026年11月1日〜29日',
+               'period_note': '11月30日（月）コンサートホールでも公演'}
+        removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+        removal['reason'] = '会期終了'
+        report = collection.validate([], [removal], [row], dt.date(2026, 11, 30))
+        self.assertEqual(report['removals'], [])
+        self.assertEqual(len(report['rejected_removals']), 1)
+
+    def test_weekly_expiry_uses_only_the_recorded_listed_venue(self):
+        evidence = json.loads((ROOT / 'pipeline/weekly-evidence-2026-12-04.json').read_text())
+        rows = evidence['accepted']
+        for prefix, day in [('都響スペシャル「第九」', 25), ('東京フィル ベートーヴェン『第九』', 13)]:
+            with self.subTest(prefix=prefix):
+                row = next(row for row in rows if row['name'].startswith(prefix))
+                removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
+                removal['reason'] = '会期終了'
+                report = collection.validate([], [removal], [row], dt.date(2026, 12, day))
+                self.assertEqual(report['removals'], [])
+                next_day = dt.date(2026, 12, day + 1)
+                report = collection.validate([], [removal], [row], next_day)
+                self.assertEqual(report['removals'], [removal])
+                stale = {**row, 'period_note': row['period_note'] + '。12月31日にも同会場で公演'}
+                report = collection.validate([], [removal], [stale], next_day)
+                self.assertEqual(report['removals'], [])
 
     def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
         self.assertEqual(collection.period_end(
@@ -255,10 +263,10 @@ class MigrationTests(unittest.TestCase):
             first, second = folder / 'first', folder / 'second'
             builder.rebuild(first, UPDATED)
             self.assertEqual(check_sync(first), check_sync(ROOT))
-            for name in ('spots.json', 'spots.csv', 'index.html'):
+            for name in ('spots.json', 'spots.csv', 'index.html', 'venue-schedules.json'):
                 self.assertEqual((first / name).read_bytes(), (ROOT / name).read_bytes(), 'BASELINE ' + name)
             builder.rebuild(second, UPDATED, source=first)
-            for name in ('spots.json', 'spots.csv', 'index.html', 'rain_manual.json'):
+            for name in ('spots.json', 'spots.csv', 'index.html', 'rain_manual.json', 'venue-schedules.json'):
                 self.assertEqual((first / name).read_bytes(), (second / name).read_bytes(), 'IDEMPOTENT ' + name)
             # 同期検査器へ実際の不一致ファイルを与える。各違反名で失敗することが条件。
             (second / 'spots.csv').write_text('genre,name\nwrong,row\n')
@@ -268,6 +276,11 @@ class MigrationTests(unittest.TestCase):
             html = (second / 'index.html').read_text()
             (second / 'index.html').write_text(html.replace('var D=[', 'var D=[{"broken":true},', 1))
             with self.assertRaisesRegex(AssertionError, '^HTML_SYNC$'):
+                check_sync(second)
+
+            (second / 'index.html').write_text(html)
+            (second / 'venue-schedules.json').write_text('[]')
+            with self.assertRaisesRegex(AssertionError, '^SCHEDULE_SYNC$'):
                 check_sync(second)
 
     def test_output_boundary(self):

@@ -112,7 +112,25 @@ function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
     }else if(tail==='のみ'||tail==='1日のみ'||((n||'').trim()==='1日のみ'&&(!tail||/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail))))out.push([s,new Date(year,month-1,day,23,59,59,999)]);
     else return null;
   }return out.sort(function(a,b){return a[0]-b[0];});}
-D.forEach(function(d){d._rs=ranges(d.period,d.period_note);d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];});
+var venueSchedules=[{"source": {"genre": "舞台・ミュージカル・ライブ", "name": "都響スペシャル「第九」(すみだトリフォニーホール)", "venue": "すみだトリフォニーホール", "url": "https://www.tmso.or.jp/j/concert/detail/detail.php?id=4105", "period": "2026年12月25日 1日のみ", "period_note": "「未就学児のご入場はご遠慮ください。」同プログラムは12/26サントリーホール・12/27東京芸術劇場でも開催(公式一覧ではいずれも前売予定枚数終了)"}, "evidence": "https://www.tmso.or.jp/j/news/36032/", "performances": [{"venue": "すみだトリフォニーホール", "start": "2026-12-25", "end": "2026-12-25"}, {"venue": "サントリーホール", "start": "2026-12-26", "end": "2026-12-26"}, {"venue": "東京芸術劇場コンサートホール", "start": "2026-12-27", "end": "2026-12-27"}]}, {"source": {"genre": "舞台・ミュージカル・ライブ", "name": "東京フィル ベートーヴェン『第九』特別演奏会(Bunkamuraオーチャードホール)", "venue": "Bunkamura オーチャードホール", "url": "https://www.tpo.or.jp/concert/20261213-01.php", "period": "2026年12月13日 1日のみ", "period_note": "同じ第九は12/18東京オペラシティ コンサートホール、12/19サントリーホールでも公演(公式一覧)。未就学児の可否は記載なし"}, "evidence": "https://www.tpo.or.jp/information/pdf/TPO2026nenkan.pdf#page=4", "performances": [{"venue": "Bunkamura オーチャードホール", "start": "2026-12-13", "end": "2026-12-13"}, {"venue": "東京オペラシティ コンサートホール", "start": "2026-12-18", "end": "2026-12-18"}, {"venue": "サントリーホール", "start": "2026-12-19", "end": "2026-12-19"}]}, {"source": {"genre": "舞台・ミュージカル・ライブ", "name": "『Endless SHOCK Memories -CONTINUE-』(東京ガーデンシアター)", "venue": "東京ガーデンシアター", "url": "https://www.tohostage.com/shock/", "period": "2026年11月28日〜2026年11月30日", "period_note": "2027年2月18日〜21日に東京国際フォーラム ホールA公演もあり"}, "evidence": "https://www.tohostage.com/shock/ticket_tokyo.html", "performances": [{"venue": "東京ガーデンシアター", "start": "2026-11-28", "end": "2026-11-30"}, {"venue": "東京国際フォーラム ホールA", "start": "2027-02-18", "end": "2027-02-21"}]}];
+function listedVenueRanges(d){
+  var entry=venueSchedules.find(function(record){
+    return ['genre','name','venue','url','period','period_note'].every(function(k){return record.source[k]===d[k];});
+  });
+  if(!entry)return null;
+  function localDay(day){var p=day.split('-').map(Number);return new Date(p[0],p[1]-1,p[2]);}
+  var selected=entry.performances.filter(function(show){return show.venue===d.venue;}).map(function(show){
+    var end=localDay(show.end);end.setHours(23,59,59,999);
+    return [localDay(show.start),end];
+  });
+  return selected.length?selected.sort(function(a,b){return a[0]-b[0];}):null;
+}
+D.forEach(function(d){
+  d._rs=ranges(d.period,d.period_note);
+  var verified=listedVenueRanges(d);
+  if(verified){d._rs=verified;d._venueVerified=true;}
+  d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];
+});
 function opensOn(note,t){
   var restricted=/休(?:館|園|場|業|催|演|映|止|み)|定休日|非開催|開催なし|除外日/;
   var word='(?:休館|休園|休場|休業|休催|休演|休映|休止|休み|非開催|開催なし)';
@@ -155,7 +173,7 @@ function noteMayExtend(note,start,end){
     });
   });
 }
-function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&!noteMayExtend(d.period_note,d._r[0],d._r[1]));}
+function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&(d._venueVerified||!noteMayExtend(d.period_note,d._r[0],d._r[1])));}
 function daysTo(a,t){var x=new Date(a.getFullYear(),a.getMonth(),a.getDate()),y=new Date(t.getFullYear(),t.getMonth(),t.getDate());return Math.round((x-y)/864e5);}
 var st={g:"話題",q:"",a:"",fav:false,now:false,soon:false,ended:false,baby:false,rain:false};
 function readHash(){var h=location.hash.replace(/^#/,"");var p=new URLSearchParams(h);

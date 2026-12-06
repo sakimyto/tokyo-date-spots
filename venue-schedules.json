@@ -1,0 +1,81 @@
+[
+  {
+    "source": {
+      "genre": "舞台・ミュージカル・ライブ",
+      "name": "都響スペシャル「第九」(すみだトリフォニーホール)",
+      "venue": "すみだトリフォニーホール",
+      "url": "https://www.tmso.or.jp/j/concert/detail/detail.php?id=4105",
+      "period": "2026年12月25日 1日のみ",
+      "period_note": "「未就学児のご入場はご遠慮ください。」同プログラムは12/26サントリーホール・12/27東京芸術劇場でも開催(公式一覧ではいずれも前売予定枚数終了)"
+    },
+    "evidence": "https://www.tmso.or.jp/j/news/36032/",
+    "performances": [
+      {
+        "venue": "すみだトリフォニーホール",
+        "start": "2026-12-25",
+        "end": "2026-12-25"
+      },
+      {
+        "venue": "サントリーホール",
+        "start": "2026-12-26",
+        "end": "2026-12-26"
+      },
+      {
+        "venue": "東京芸術劇場コンサートホール",
+        "start": "2026-12-27",
+        "end": "2026-12-27"
+      }
+    ]
+  },
+  {
+    "source": {
+      "genre": "舞台・ミュージカル・ライブ",
+      "name": "東京フィル ベートーヴェン『第九』特別演奏会(Bunkamuraオーチャードホール)",
+      "venue": "Bunkamura オーチャードホール",
+      "url": "https://www.tpo.or.jp/concert/20261213-01.php",
+      "period": "2026年12月13日 1日のみ",
+      "period_note": "同じ第九は12/18東京オペラシティ コンサートホール、12/19サントリーホールでも公演(公式一覧)。未就学児の可否は記載なし"
+    },
+    "evidence": "https://www.tpo.or.jp/information/pdf/TPO2026nenkan.pdf#page=4",
+    "performances": [
+      {
+        "venue": "Bunkamura オーチャードホール",
+        "start": "2026-12-13",
+        "end": "2026-12-13"
+      },
+      {
+        "venue": "東京オペラシティ コンサートホール",
+        "start": "2026-12-18",
+        "end": "2026-12-18"
+      },
+      {
+        "venue": "サントリーホール",
+        "start": "2026-12-19",
+        "end": "2026-12-19"
+      }
+    ]
+  },
+  {
+    "source": {
+      "genre": "舞台・ミュージカル・ライブ",
+      "name": "『Endless SHOCK Memories -CONTINUE-』(東京ガーデンシアター)",
+      "venue": "東京ガーデンシアター",
+      "url": "https://www.tohostage.com/shock/",
+      "period": "2026年11月28日〜2026年11月30日",
+      "period_note": "2027年2月18日〜21日に東京国際フォーラム ホールA公演もあり"
+    },
+    "evidence": "https://www.tohostage.com/shock/ticket_tokyo.html",
+    "performances": [
+      {
+        "venue": "東京ガーデンシアター",
+        "start": "2026-11-28",
+        "end": "2026-11-30"
+      },
+      {
+        "venue": "東京国際フォーラム ホールA",
+        "start": "2027-02-18",
+        "end": "2027-02-21"
+      }
+    ]
+  }
+]

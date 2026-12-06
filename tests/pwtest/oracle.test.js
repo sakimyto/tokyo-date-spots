@@ -118,7 +118,7 @@ test('曜日以外の開始日注記や公開日は終了判定に使わない',
   const fs = require('node:fs');
   const path = require('node:path');
   const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
-  const actual = tpl.slice(tpl.indexOf('function ranges('), tpl.indexOf('D.forEach(function(d){d._rs'));
+  const actual = tpl.slice(tpl.indexOf('function ranges('), tpl.indexOf('var venueSchedules='));
   for (const [period, note] of [
     ['2026年11月1日(別途12月26日〜12月31日も開催)〜2026年11月29日', ''],
     ['2026年11月30日公開', '1日のみ'],
@@ -157,4 +157,33 @@ test('補足に会期後の日付があれば通常一覧に残す', () => {
   }
   assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,11,29),new Date(2027,0,18,23,59)],period_note:note},new Date(2027,0,19,12))', {note:yearEnd.period_note}), true);
   assert.equal(phase(yearEnd, '2027-01-19'), 'ended');
+});
+
+test('両第九は掲載会場の最終日まで表示し、別会場の日程では延ばさない', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  for (const [prefix, last] of [['都響スペシャル「第九」', 25], ['東京フィル ベートーヴェン『第九』', 13]]) {
+    const row = schedules.find(({source}) => source.name.startsWith(prefix))?.source;
+    assert.ok(row, prefix);
+    function status(source) {
+      return runInNewContext(source + `
+        const listed = D[0], revised = D[1], alias = D[2];
+        const noon = day => new Date(2026,11,day,12);
+        [
+          isNow(listed,noon(last)), isEnded(listed,noon(last)), isEnded(listed,noon(last+1)),
+          isEnded(listed,new Date(2027,0,8,12)), isEnded(revised,noon(last+1)),
+          isEnded(alias,new Date(2026,10,30,12))
+        ].join(',');
+      `, {last, D: [
+        {...row},
+        {...row, period_note: row.period_note + '。12月31日にも同会場で公演'},
+        {...row, venue: '東京芸術劇場（コンサートホール）', period: '2026年11月1日〜29日',
+          period_note: '11月30日（月）コンサートホールでも公演'},
+      ]});
+    }
+    const expected = 'true,false,true,true,false,false';
+    assert.equal(status(dates), expected, prefix);
+    assert.notEqual(status(dates.replace('var verified=listedVenueRanges(d);','var verified=null;')), expected);
+  }
 });

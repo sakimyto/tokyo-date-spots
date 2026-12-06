@@ -4,7 +4,6 @@ import datetime as dt
 import json
 from pathlib import Path
 import re
-import unicodedata
 from urllib.parse import urlsplit, urlunsplit
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,10 +22,7 @@ NOTE_DATE = re.compile(
     r'((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
 )
 NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
-NAMED_VENUE_SHOW = re.compile(
-    r'\s*に?([^。、,；;\n]{2,80}(?:ホール[0-9A-Za-z]*|シアター|劇場|会館))'
-    r'(?:で?も?公演(?:もあり|[（(]公式一覧[）)])?)?[、,]?\s*'
-)
+SCHEDULE_SOURCE_FIELDS = ('genre', 'name', 'venue', 'url', 'period', 'period_note')
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
 
@@ -77,29 +73,14 @@ def period_bounds(text, note=''):
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
 
 
-def note_may_extend(note, start, end, venue=''):
-    def venue_key(name):
-        normalized = unicodedata.normalize('NFKC', name)
-        return ''.join(re.sub(r'\([^()]*\)', '', normalized).split()).casefold()
-
-    listed_venue = venue_key(venue)
+def note_may_extend(note, start, end):
     for clause in re.split(r'[。；;\n]', note):
         dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', NOTE_WEEKDAY.sub('', clause))
         dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
-        mentions = list(NOTE_DATE.finditer(dates))
-        for index, match in enumerate(mentions):
+        for match in NOTE_DATE.finditer(dates):
             year, month, day, relative_days = match.groups()
             month, first = int(month), int(day)
             following = list(map(int, re.findall(r'\d{1,2}', relative_days)))
-            end_of_location = mentions[index + 1].start() if index + 1 < len(mentions) else len(dates)
-            other_show = NAMED_VENUE_SHOW.fullmatch(dates[match.end():end_of_location])
-            if listed_venue and other_show:
-                other_venue = venue_key(other_show[1])
-                if not other_venue.startswith(('同', '本', '当', '会場')) and (
-                    listed_venue not in other_venue and other_venue not in listed_venue
-                    and listed_venue[:4] != other_venue[:4]
-                ):
-                    continue
             if year:
                 y = int(year)
             elif start.year != end.year and month >= start.month:
@@ -114,7 +95,7 @@ def note_may_extend(note, start, end, venue=''):
     return False
 
 
-def period_end(text, note='', *, venue=''):
+def period_end(text, note=''):
     # An explicit additional run leaves the end unconfirmed until represented in the schedule.
     if POSSIBLE_EXTRA_RUN.search(text) or POSSIBLE_EXTRA_RUN.search(note):
         return None
@@ -131,7 +112,42 @@ def period_end(text, note='', *, venue=''):
             return end
         return None
     bounds = period_bounds(text, note)
-    return bounds[1] if bounds and not note_may_extend(note, *bounds, venue) else None
+    return bounds[1] if bounds and not note_may_extend(note, *bounds) else None
+
+
+def load_venue_schedules(path):
+    """Check the explicit venue schedule before it can justify an expiry."""
+    schedules = {}
+    records = json.loads(path.read_text())
+    if not isinstance(records, list):
+        raise ValueError('会場別日程は配列が必要')
+    for record in records:
+        source = record['source']
+        if set(source) != set(SCHEDULE_SOURCE_FIELDS) or not all(isinstance(v, str) for v in source.values()):
+            raise ValueError('会場別日程の照合項目が不正')
+        key = tuple(source[field] for field in SCHEDULE_SOURCE_FIELDS)
+        intervals = []
+        for performance in record['performances']:
+            venue = performance['venue']
+            start, end = (dt.date.fromisoformat(performance[k]) for k in ('start', 'end'))
+            if (not isinstance(venue, str) or not venue.strip() or start > end
+                    or start.isoformat() != performance['start'] or end.isoformat() != performance['end']):
+                raise ValueError('会場別日程の会場・日付が不正')
+            if venue == source['venue']:
+                intervals.append((start, end))
+        if not intervals or not source['venue'] or key in schedules:
+            raise ValueError('会場別日程に掲載会場の日程がない、または重複')
+        if not canonical_url(record['evidence']).startswith('https://'):
+            raise ValueError('会場別日程の公式根拠URLが不正')
+        schedules[key] = sorted(intervals)
+    return schedules
+
+
+def listed_venue_end(row, schedules):
+    key = tuple(row.get(field, '') for field in SCHEDULE_SOURCE_FIELDS)
+    if intervals := schedules.get(key):
+        return max(end for _, end in intervals)
+    return period_end(row['period'], row.get('period_note', ''))
 
 
 def period_phase(text, date, note=''):
@@ -152,6 +168,7 @@ def confirmed_venue(row):
 
 
 def validate(additions, removals, baseline, date):
+    schedules = load_venue_schedules(ROOT / 'venue-schedules.json')
     if not isinstance(additions, list) or not isinstance(removals, list):
         raise ValueError('COLLECTED.jsonとREMOVE.jsonは配列が必要')
     names = {row['name'].strip() for row in baseline}
@@ -176,7 +193,7 @@ def validate(additions, removals, baseline, date):
                 raise ValueError('kindはイベントまたは常設が必要')
             if row['kind'] == 'イベント' and not row['period'].strip():
                 raise ValueError('イベントの会期がない')
-            end = period_end(row['period'], row.get('period_note', ''), venue=row.get('venue', ''))
+            end = listed_venue_end(row, schedules)
             if end and end < date:
                 raise ValueError('追加候補の会期が終了済み')
             name, url = row['name'].strip(), canonical_url(row['url'])
@@ -200,7 +217,7 @@ def validate(additions, removals, baseline, date):
             old = existing.get(key)
             if not old or old['period'] != row['period'] or canonical_url(old['url']) != canonical_url(row['url']):
                 raise ValueError('既存行の会期・URLと一致しない')
-            end = period_end(row['period'], old.get('period_note', ''), venue=old.get('venue', ''))
+            end = listed_venue_end(old, schedules)
             if not end or end >= date or old.get('kind') == '常設':
                 raise ValueError('終了確定の期間イベントではない（常設・開業日・当日以降終了を保持）')
             if key in removed_keys:

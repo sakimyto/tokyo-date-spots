@@ -112,7 +112,25 @@ function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
     }else if(tail==='のみ'||tail==='1日のみ'||((n||'').trim()==='1日のみ'&&(!tail||/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail))))out.push([s,new Date(year,month-1,day,23,59,59,999)]);
     else return null;
   }return out.sort(function(a,b){return a[0]-b[0];});}
-D.forEach(function(d){d._rs=ranges(d.period,d.period_note);d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];});
+var venueSchedules=__VENUE_SCHEDULES__;
+function listedVenueRanges(d){
+  var entry=venueSchedules.find(function(record){
+    return ['genre','name','venue','url','period','period_note'].every(function(k){return record.source[k]===d[k];});
+  });
+  if(!entry)return null;
+  function localDay(day){var p=day.split('-').map(Number);return new Date(p[0],p[1]-1,p[2]);}
+  var selected=entry.performances.filter(function(show){return show.venue===d.venue;}).map(function(show){
+    var end=localDay(show.end);end.setHours(23,59,59,999);
+    return [localDay(show.start),end];
+  });
+  return selected.length?selected.sort(function(a,b){return a[0]-b[0];}):null;
+}
+D.forEach(function(d){
+  d._rs=ranges(d.period,d.period_note);
+  var verified=listedVenueRanges(d);
+  if(verified){d._rs=verified;d._venueVerified=true;}
+  d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];
+});
 function opensOn(note,t){
   var restricted=/休(?:館|園|場|業|催|演|映|止|み)|定休日|非開催|開催なし|除外日/;
   var word='(?:休館|休園|休場|休業|休催|休演|休映|休止|休み|非開催|開催なし)';
@@ -155,7 +173,7 @@ function noteMayExtend(note,start,end){
     });
   });
 }
-function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&!noteMayExtend(d.period_note,d._r[0],d._r[1]));}
+function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&(d._venueVerified||!noteMayExtend(d.period_note,d._r[0],d._r[1])));}
 function daysTo(a,t){var x=new Date(a.getFullYear(),a.getMonth(),a.getDate()),y=new Date(t.getFullYear(),t.getMonth(),t.getDate());return Math.round((x-y)/864e5);}
 var st={g:"話題",q:"",a:"",fav:false,now:false,soon:false,ended:false,baby:false,rain:false};
 function readHash(){var h=location.hash.replace(/^#/,"");var p=new URLSearchParams(h);
