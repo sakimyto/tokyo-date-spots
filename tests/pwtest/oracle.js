@@ -63,8 +63,8 @@ function confirmedOpen(note = '', date) {
       || /^休[館園場業催演映止]日「([^」]+)」$/.exec(line);
     const unquoted = line.replace(/^「|」$/g, '');
     if (!dates && !ending.test(unquoted)) return false;
-    const condition = (dates ? dates[1] : unquoted.replace(ending, '').replace(/は$/, '')).trim()
-      .replace(/\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）/g, '')
+    const condition = (dates ? dates[1] : unquoted.replace(ending, '').replace(/施設点検のため$/, '').replace(/は$/, '')).trim()
+      .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
       .split(/\s*(?:および|及び|と|、)\s*/).join('・');
     const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);
     if (repeat) {if (repeat[1] === weekday) return false; continue;}

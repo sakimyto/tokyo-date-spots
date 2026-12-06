@@ -17,6 +17,8 @@ HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
 POSSIBLE_EXTRA_RUN = re.compile(
     r'別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定'
 )
+NOTE_DATE = re.compile(r'(?:(\d{4})\s*[年/]\s*)?(\d{1,2})\s*(?:月\s*(\d{1,2})\s*日|/\s*(\d{1,2}))')
+NOTE_PROGRAM = re.compile(r'開催|上映|上演|実施|同(?:じ)?会場.*公演')
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
 
@@ -67,6 +69,22 @@ def period_bounds(text, note=''):
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
 
 
+def note_may_extend(note, end):
+    for clause in re.split(r'[。；;\n]', note):
+        if not NOTE_PROGRAM.search(clause):
+            continue
+        for year, month, japanese_day, slash_day in NOTE_DATE.findall(clause):
+            month = int(month)
+            # An unqualified January/February date after a year-end schedule may be next year.
+            y = int(year) if year else end.year + int(end.month >= 11 and month <= 2)
+            try:
+                if dt.date(y, month, int(japanese_day or slash_day)) > end:
+                    return True
+            except ValueError:
+                return True
+    return False
+
+
 def period_end(text, note=''):
     # An explicit additional run leaves the end unconfirmed until represented in the schedule.
     if POSSIBLE_EXTRA_RUN.search(text) or POSSIBLE_EXTRA_RUN.search(note):
@@ -84,7 +102,7 @@ def period_end(text, note=''):
             return end
         return None
     bounds = period_bounds(text, note)
-    return bounds[1] if bounds else None
+    return bounds[1] if bounds and not note_may_extend(note, bounds[1]) else None
 
 
 def period_phase(text, date, note=''):
