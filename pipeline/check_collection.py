@@ -22,8 +22,9 @@ NOTE_DATE = re.compile(
     r'((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
 )
 NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
-TICKET_NOTE = re.compile(r'(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売)(?:(?:は|[：:])\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?|\s*[（(]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[〜～~]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[）)]\s*(?:は)?(?:締切|開始|終了))')
-RELATIVE_NOTE_YEAR = re.compile(r'(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン)')
+TICKET_NOTE = re.compile(r'(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売)(?:(?:は|[：:])\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*[〜～~]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日)?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?|\s*[（(]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*[〜～~]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日)?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?\s*[）)](?:\s*(?:は)?(?:締切|開始|終了))?)')
+RELATIVE_NOTE_YEAR = re.compile(r'(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先])')
+HOURS_NOTE = re.compile(r'(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*・\s*\d{1,2}(?:\s*日)?)*\s*(?:は|[：:])\s*(?:[01]?\d|2[0-3]):[0-5]\d\s*(?:開場|閉場|開館|閉館|開園|閉園)')
 SCHEDULE_SOURCE_FIELDS = ('genre', 'name', 'venue', 'url', 'period', 'period_note')
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
@@ -85,6 +86,7 @@ def note_may_extend(note, start, end):
         # A relative year anywhere in the remaining note makes its dates unsafe for expiry.
         if RELATIVE_NOTE_YEAR.search(dates):
             return True
+        hours_only = all(HOURS_NOTE.fullmatch(part.strip()) for part in dates.split('、'))
         for match in NOTE_DATE.finditer(dates):
             year, month, day, relative_days = match.groups()
             month, first = int(month), int(day)
@@ -92,6 +94,10 @@ def note_may_extend(note, start, end):
             if year:
                 y = int(year)
             elif start.year != end.year and month >= start.month:
+                # A note date can refer to either year. Only a pure posted opening-hours
+                # clause can use the earlier year of the already-listed schedule.
+                if not hours_only:
+                    return True
                 y = start.year
             else:
                 y = end.year + int(end.month >= 11 and month <= 2)

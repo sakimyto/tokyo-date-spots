@@ -101,22 +101,24 @@ function phase(row, date) {
     .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
     .replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g, '$1年$2月$3日')
     .replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1月$2日');
-  const ticket = /^(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売)(?:(?:は|[：:])\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?|\s*[（(]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[〜～~]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[）)]\s*(?:は)?(?:締切|開始|終了))$/;
-  const relevant = calendar.split(/([。；;\n])/)
-    .map(clause => clause.split('・').map(part => part.trim()).every(part => ticket.test(part)) ? '' : clause)
-    .join('');
-  if (/(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン)/.test(relevant)) return 'unknown';
-  for (const [, year, month, day, rest] of relevant.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
-    const endYear = Math.floor(end / 10000);
-    const endMonth = Math.floor(end / 100) % 100;
-    const firstYear = Math.floor(start / 10000);
-    const firstMonth = Math.floor(start / 100) % 100;
-    const y = year ? +year : firstYear !== endYear && +month >= firstMonth ? firstYear : endYear + Number(endMonth >= 11 && +month <= 2);
-    try {
-      for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
-        if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
-      }
-    } catch {return 'unknown';}
+  const ticket = /^(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売)(?:(?:は|[：:])\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*[〜～~]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日)?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?|\s*[（(]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*[〜～~]\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}日)?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?\s*[）)](?:\s*(?:は)?(?:締切|開始|終了))?)$/;
+  const hours = /^(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*・\s*\d{1,2}(?:\s*日)?)*\s*(?:は|[：:])\s*(?:[01]?\d|2[0-3]):[0-5]\d\s*(?:開場|閉場|開館|閉館|開園|閉園)$/;
+  const endYear = Math.floor(end / 10000), endMonth = Math.floor(end / 100) % 100;
+  const firstYear = Math.floor(start / 10000), firstMonth = Math.floor(start / 100) % 100;
+  for (const clause of calendar.split(/[。；;\n]/)) {
+    if (clause.split('・').map(part => part.trim()).every(part => ticket.test(part))) continue;
+    if (/(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先])/.test(clause)) return 'unknown';
+    const hoursOnly = clause.split('、').every(part => hours.test(part.trim()));
+    for (const [, year, month, day, rest] of clause.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
+      const crossesWithTwoYears = !year && firstYear !== endYear && +month >= firstMonth;
+      if (crossesWithTwoYears && !hoursOnly) return 'unknown';
+      const y = year ? +year : crossesWithTwoYears ? firstYear : endYear + Number(endMonth >= 11 && +month <= 2);
+      try {
+        for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
+          if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
+        }
+      } catch {return 'unknown';}
+    }
   }
   return 'ended';
 }

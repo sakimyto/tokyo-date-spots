@@ -258,7 +258,8 @@ MARK.update({'ended':'old', 'keep':'new'})
         self.assertFalse(can_remove(row, dt.date(2027, 2, 7)))
         self.assertTrue(can_remove(row, dt.date(2027, 2, 8)))
         for extra in ('。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演', '。翌年12/25は同会場で公演',
-                      '。翌年の公演は12/25に同会場で行います', '。来年の公演です。12/25は同会場です'):
+                      '。翌年の公演は12/25に同会場で行います', '。来年の公演です。12/25は同会場です',
+                      '。1年後の12/25に同会場で公演します', '。同会場での別日程は12/25です'):
             with self.subTest(extra=extra):
                 self.assertFalse(can_remove({**row, 'period_note': row['period_note'] + extra}, dt.date(2027, 2, 8)))
 
@@ -266,7 +267,10 @@ MARK.update({'ended':'old', 'keep':'new'})
         period = '2026年11月20日〜2027年1月17日'
         note = '先行抽選(9/17〜9/27)は終了。一般販売は公式で確認'
         self.assertEqual(collection.period_end(period, note), dt.date(2027, 1, 17))
-        for extra in ('。翌年11/25は同会場で公演', '。翌年の公演は11/25に同会場で行います'):
+        for booking in ('先行抽選（3/1〜3/3）', '一般前売は翌年1/15 10:00'):
+            self.assertEqual(collection.period_end(period, note + '。' + booking), dt.date(2027, 1, 17))
+        for extra in ('。翌年11/25は同会場で公演', '。翌年の公演は11/25に同会場で行います',
+                      '。1年後の11/25に同会場で公演します', '。同会場での別日程は11/25です'):
             self.assertIsNone(collection.period_end(period, note + extra), extra)
 
     def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
