@@ -195,7 +195,8 @@ test('年をまたぐ公演で前売日・抽選日を追加公演にしない',
     period: '2026年12月19日〜2027年2月7日',
     period_note: '友の会抽選は10/27 23:00締切・一般前売は11/15 10:00',
   };
-  const extras = ['', '。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演', '。翌年12/25は同会場で公演'];
+  const extras = ['', '。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演', '。翌年12/25は同会場で公演',
+    '。翌年の公演は12/25に同会場で行います', '。来年の公演です。12/25は同会場です'];
   for (const extra of extras) {
     const fixture = {...row, period_note: row.period_note + extra};
     assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,1,7,12))', {D: [{...fixture}]}), false);
@@ -214,7 +215,7 @@ test('括弧付きの抽選期間は開催日でないが翌年公演は保留�
   const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
   const row = {period: '2026年11月20日〜2027年1月17日',
     period_note: '先行抽選(9/17〜9/27)は終了。一般販売は公式で確認'};
-  for (const extra of ['', '。翌年11/25は同会場で公演']) {
+  for (const extra of ['', '。翌年11/25は同会場で公演', '。翌年の公演は11/25に同会場で行います']) {
     const fixture = {...row, period_note:row.period_note + extra};
     assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,0,18,12))', {D:[{...fixture}]}), !extra);
     assert.equal(phase(fixture, '2027-01-18'), extra ? 'unknown' : 'ended');

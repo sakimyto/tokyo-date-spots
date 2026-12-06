@@ -23,7 +23,7 @@ NOTE_DATE = re.compile(
 )
 NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
 TICKET_NOTE = re.compile(r'(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売)(?:(?:は|[：:])\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:締切|開始|終了))?|\s*[（(]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[〜～~]\s*(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}日\s*[）)]\s*(?:は)?(?:締切|開始|終了))')
-RELATIVE_YEAR_NOTE_DATE = re.compile(r'(?:翌々年|翌年|再来年|来年|次年)\s*(?:の\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日')
+RELATIVE_NOTE_YEAR = re.compile(r'(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン)')
 SCHEDULE_SOURCE_FIELDS = ('genre', 'name', 'venue', 'url', 'period', 'period_note')
 WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
@@ -82,8 +82,8 @@ def note_may_extend(note, start, end):
         # Omit only clauses whose fragments are all labeled ticket references.
         if all(TICKET_NOTE.fullmatch(part.strip()) for part in dates.split('・')):
             continue
-        # With no explicit reference year, a relative note date never proves expiry.
-        if RELATIVE_YEAR_NOTE_DATE.search(dates):
+        # A relative year anywhere in the remaining note makes its dates unsafe for expiry.
+        if RELATIVE_NOTE_YEAR.search(dates):
             return True
         for match in NOTE_DATE.finditer(dates):
             year, month, day, relative_days = match.groups()

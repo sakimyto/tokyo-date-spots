@@ -105,7 +105,7 @@ function phase(row, date) {
   const relevant = calendar.split(/([。；;\n])/)
     .map(clause => clause.split('・').map(part => part.trim()).every(part => ticket.test(part)) ? '' : clause)
     .join('');
-  if (/(?:翌々年|翌年|再来年|来年|次年)\s*(?:の\s*)?\d{1,2}\s*月\s*\d{1,2}\s*日/.test(relevant)) return 'unknown';
+  if (/(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン)/.test(relevant)) return 'unknown';
   for (const [, year, month, day, rest] of relevant.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
     const endYear = Math.floor(end / 10000);
     const endMonth = Math.floor(end / 100) % 100;
