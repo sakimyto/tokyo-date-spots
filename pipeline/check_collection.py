@@ -14,7 +14,10 @@ WEEKDAY_GROUP = r'[月火水木金土日祝][月火水木金土日祝曜]*'
 WEEKDAY_SUFFIX = re.compile(rf'{WEEKDAY_GROUP}(?:[・〜～~]{WEEKDAY_GROUP})*(?:開催|限定|のみ)?')
 CLOCK = r'(?:[01]?\d|2[0-3]):[0-5]\d'
 HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
-POSSIBLE_EXTRA_RUN = re.compile(r'別途|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日も(?:開催|公演|上映)')
+POSSIBLE_EXTRA_RUN = re.compile(
+    r'別途|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)'
+)
+WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
 
 def canonical_url(url):
@@ -34,7 +37,7 @@ def period_intervals(text, note=''):
         year = int(first[1] or year)
         try:
             start = dt.date(year, int(first[2]), int(first[3]))
-            tail = re.sub(r'^[（(][^）)]*[）)]', '', part[first.end():]).strip()
+            tail = WEEKDAY_ANNOTATION.sub('', part[first.end():]).strip()
             last = re.match(r'([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日', tail)
             if last:
                 # 曜日だけなら会期は延びない。追加開催などの未対応の末尾は終了の根拠にしない。
@@ -66,7 +69,7 @@ def period_bounds(text, note=''):
 
 def period_end(text, note=''):
     # An explicit additional run leaves the end unconfirmed until represented in the schedule.
-    if POSSIBLE_EXTRA_RUN.search(note):
+    if POSSIBLE_EXTRA_RUN.search(text) or POSSIBLE_EXTRA_RUN.search(note):
         return None
     # An explicit end date can prove expiry without implying a start or active interval.
     until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)

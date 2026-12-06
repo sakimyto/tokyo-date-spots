@@ -56,9 +56,12 @@ function confirmedOpen(note = '', date) {
   for (const text of note.split(/[。；;]/)) {
     const line = text.trim();
     if (!flags.test(line)) continue;
-    const screening = /^休映日「([^」]+)」$/.exec(line);
-    const condition = screening
-      ? screening[1].replace(/(?:\([日月火水木金土]\)|（[日月火水木金土]）)$/, '')
+    const dates = /^「?休[館園場業催演映止]日[：:]([^」]+)」?$/.exec(line)
+      || /^休[館園場業催演映止]日「([^」]+)」$/.exec(line);
+    const condition = dates
+      ? dates[1].trim()
+        .replace(/(?:\([日月火水木金土]\)|（[日月火水木金土]）)/g, '')
+        .split(/\s*(?:および|及び|と|、)\s*/).join('・')
       : line.replace(ending, '').replace(/は$/, '');
     if (condition === line) return false;
     const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);

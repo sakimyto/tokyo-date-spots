@@ -90,15 +90,23 @@ test('公開テンプレートの休業日ガードを無効にすると閉業�
   assert.equal(runInNewContext(actual.replace(guard, '') + prefix + call), true);
 });
 
-test('休映日は開催中から外し、翌日の上映を残す', () => {
+test('明記された休映日・休館日だけを開催中から外す', () => {
   const fs = require('node:fs');
   const path = require('node:path');
   const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
   const actual = tpl.slice(tpl.indexOf('function opensOn('), tpl.indexOf('var tokyoCalendar='));
-  const row = {period: '2026年12月15日〜2026年12月27日', period_note: '休映日「12月21日(月)」。上映時間は公式PDFで案内(未確認)'};
-  for (const [day, isOpen] of [[21, false], [22, true]]) {
-    assert.equal(runInNewContext(actual + 'opensOn(note, new Date(2026,11,day,12))', {note: row.period_note, day}), isOpen);
-    assert.equal(phase(row, '2026-12-' + day), isOpen ? 'now' : 'unknown');
+  const calendar = [
+    ['2026年12月15日〜2026年12月27日', '休映日「12月21日(月)」。上映時間は公式PDFで案内(未確認)',
+      [['2026-12-21', false], ['2026-12-22', true]]],
+    ['2027年2月5日〜2027年2月21日', '「休館日：2月8日（月）および15日（月）」',
+      [['2027-02-07', true], ['2027-02-08', false], ['2027-02-09', true], ['2027-02-15', false], ['2027-02-16', true]]],
+  ];
+  for (const [period, note, days] of calendar) {
+    for (const [day, isOpen] of days) {
+      const [y, m, d] = day.split('-').map(Number);
+      assert.equal(runInNewContext(actual + 'opensOn(note, new Date(y,m-1,d,12))', {note, y, m, d}), isOpen, day);
+      assert.equal(phase({period, period_note: note}, day), isOpen ? 'now' : 'unknown');
+    }
   }
 });
 

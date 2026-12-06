@@ -121,7 +121,9 @@ function opensOn(note,t){
   return (note||'').split(/[。；;]/).map(function(part){return part.trim();}).filter(function(part){return restricted.test(part);}).every(function(part){
     var w=weekday.exec(part);
     if(w)return '日月火水木金土'[t.getDay()]!==w[1];
-    var m=dated.exec(part.replace(/^休映日「((?:\d{4}年)?\d{1,2}月\d{1,2}日)(?:\([日月火水木金土]\)|（[日月火水木金土]）)?」$/, '$1は休映'));
+    var label=/^(休[館園場業催演映止])日(?:[：:]\s*(.+)|「([^」]+)」)$/.exec(part.replace(/^「(.*)」$/, '$1'));
+    var clause=label?(label[2]||label[3]).replace(/\([日月火水木金土]\)|（[日月火水木金土]）/g, '').replace(/\s*(?:および|及び|と|、)\s*/g, '・').trim()+'は'+label[1]:part;
+    var m=dated.exec(clause);
     if(!m)return false;
     var y=+(m[1]||t.getFullYear()),month=+m[2];
     return [m[3]].concat(Array.from(m[4].matchAll(/(\d{1,2})日/g),function(match){return match[1];})).every(function(n){
