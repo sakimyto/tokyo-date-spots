@@ -20,8 +20,9 @@ POSSIBLE_EXTRA_RUN = re.compile(
 )
 NOTE_DATE = re.compile(
     r'(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日'
-    r'((?:\s*[・〜～~]\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
+    r'((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
 )
+NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
 NAMED_VENUE_SHOW = re.compile(
     r'\s*に?([^。、,；;\n]{2,80}(?:ホール[0-9A-Za-z]*|シアター|劇場|会館))'
     r'(?:で?も?公演(?:もあり|[（(]公式一覧[）)])?)?[、,]?\s*'
@@ -78,11 +79,12 @@ def period_bounds(text, note=''):
 
 def note_may_extend(note, start, end, venue=''):
     def venue_key(name):
-        return ''.join(unicodedata.normalize('NFKC', name).split()).casefold()
+        normalized = unicodedata.normalize('NFKC', name)
+        return ''.join(re.sub(r'\([^()]*\)', '', normalized).split()).casefold()
 
     listed_venue = venue_key(venue)
     for clause in re.split(r'[。；;\n]', note):
-        dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', clause)
+        dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', NOTE_WEEKDAY.sub('', clause))
         dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
         mentions = list(NOTE_DATE.finditer(dates))
         for index, match in enumerate(mentions):
@@ -95,6 +97,7 @@ def note_may_extend(note, start, end, venue=''):
                 other_venue = venue_key(other_show[1])
                 if not other_venue.startswith(('同', '本', '当', '会場')) and (
                     listed_venue not in other_venue and other_venue not in listed_venue
+                    and listed_venue[:4] != other_venue[:4]
                 ):
                     continue
             if year:

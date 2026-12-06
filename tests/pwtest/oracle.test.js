@@ -151,6 +151,10 @@ test('補足に会期後の日付があれば通常一覧に残す', () => {
   const yearEnd = {period: '2026年12月29日〜2027年1月18日', period_note: '12/29・30は10:30開場、12/31は18:00閉場'};
   assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:short},new Date(2026,10,30,12))', {short}), false);
   assert.equal(phase({period, period_note:short}, '2026-11-30'), 'unknown');
+  for (const note of ['11月29日（日）および30日（月）開催', '11月29日(日)、30日(月)公演']) {
+    assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:note},new Date(2026,10,30,12))', {note}), false);
+    assert.equal(phase({period, period_note:note}, '2026-11-30'), 'unknown');
+  }
   assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,11,29),new Date(2027,0,18,23,59)],period_note:note},new Date(2027,0,19,12))', {note:yearEnd.period_note}), true);
   assert.equal(phase(yearEnd, '2027-01-19'), 'ended');
 });
