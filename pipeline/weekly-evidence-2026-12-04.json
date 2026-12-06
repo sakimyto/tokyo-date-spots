@@ -1423,8 +1423,25 @@
       "period": "2026年11月6日〜2026年11月17日",
       "url": "https://dmdepart.jp/museum/tokyo/godzilla-tokusatsu2026/",
       "reason": "会期終了(2026年11月17日)・話題の複製行"
+    },
+    {
+      "genre": "体験型",
+      "name": "ナゾトキ街歩きゲーム『東京謎解きトラベル』(都営地下鉄沿線)",
+      "period": "2026年11月30日まで",
+      "url": "https://www.scrapmagazine.com/news/toeinazo260911/",
+      "reason": "主催者と東京都交通局が2026年11月30日終了を明記"
     }
   ],
   "baseline_ref": "86190f764437e367da40ef10e2a1990a2bd0c291",
-  "valid_additions": 37
+  "valid_additions": 37,
+  "supplemental_removals": [
+    {
+      "name": "ナゾトキ街歩きゲーム『東京謎解きトラベル』(都営地下鉄沿線)",
+      "basis": "主催者・東京都交通局の終了案内と公開元の承認",
+      "sources": [
+        "https://www.scrapmagazine.com/news/toei202611cp/",
+        "https://www.kotsu.metro.tokyo.jp/pickup_information/news/subway/2026/sub_p_2026032712476_h.html"
+      ]
+    }
+  ]
 }

@@ -17,7 +17,7 @@ def verify(data, baseline, evidence, *, require_minimum=True):
     old, new = {key(row): row for row in baseline}, {key(row): row for row in data}
     date = dt.date.fromisoformat(evidence['date'])
     assert len(new) == len(data), 'UNIQUE'
-    assert not any((period := collection.period_bounds(row['period'], row.get('period_note', ''))) and period[1] < date for row in data), 'NO_EXPIRED'
+    assert not any((end := collection.period_end(row['period'], row.get('period_note', ''))) and end < date for row in data), 'NO_EXPIRED'
     assert old.keys() - new.keys() == {key(row) for row in evidence['removals']}, 'KEEP'
     corrections = {key(row): row['fields'] for row in evidence.get('corrections', [])}
     assert all({**old[k], **corrections.get(k, {})} == new[k] for k in old.keys() & new.keys()), 'KEEP_FIELDS'
@@ -42,6 +42,14 @@ def below_minimum(data, accepted):
 
 
 class WeeklyDataTests(unittest.TestCase):
+    def test_end_only_period_is_detected_without_inferring_a_start(self):
+        from test_pipeline import candidate
+        row = {**candidate(), 'period': '2026年11月30日まで'}
+        evidence = {'date': '2026-12-04', 'accepted': [], 'removals': []}
+        with self.assertRaisesRegex(AssertionError, '^NO_EXPIRED$'):
+            verify([row], [row], evidence, require_minimum=False)
+        self.assertIsNone(collection.period_phase(row['period'], dt.date(2026, 11, 29)))
+
     def test_retains_a_row_with_an_additional_period_in_the_suffix(self):
         from test_pipeline import candidate
         row = {**candidate(), 'period': '2026年11月1日〜2026年11月29日 金土日祝(別途12/26〜12/31も開催)'}

@@ -59,6 +59,20 @@ def period_bounds(text, note=''):
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
 
 
+def period_end(text, note=''):
+    bounds = period_bounds(text, note)
+    if bounds:
+        return bounds[1]
+    # An explicit end date can prove expiry without implying a start or active interval.
+    until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)
+    if until:
+        try:
+            return dt.date(*map(int, until.groups()))
+        except ValueError:
+            pass
+    return None
+
+
 def period_phase(text, date, note=''):
     intervals = period_intervals(text, note)
     if not intervals:
@@ -101,8 +115,8 @@ def validate(additions, removals, baseline, date):
                 raise ValueError('kindはイベントまたは常設が必要')
             if row['kind'] == 'イベント' and not row['period'].strip():
                 raise ValueError('イベントの会期がない')
-            period = period_bounds(row['period'], row.get('period_note', ''))
-            if period and period[1] < date:
+            end = period_end(row['period'], row.get('period_note', ''))
+            if end and end < date:
                 raise ValueError('追加候補の会期が終了済み')
             name, url = row['name'].strip(), canonical_url(row['url'])
             if name in names:
@@ -125,8 +139,8 @@ def validate(additions, removals, baseline, date):
             old = existing.get(key)
             if not old or old['period'] != row['period'] or canonical_url(old['url']) != canonical_url(row['url']):
                 raise ValueError('既存行の会期・URLと一致しない')
-            bounds = period_bounds(row['period'], old.get('period_note', ''))
-            if not bounds or bounds[1] >= date or old.get('kind') == '常設':
+            end = period_end(row['period'], old.get('period_note', ''))
+            if not end or end >= date or old.get('kind') == '常設':
                 raise ValueError('終了確定の期間イベントではない（常設・開業日・当日以降終了を保持）')
             if key in removed_keys:
                 raise ValueError('除外候補内で重複')
