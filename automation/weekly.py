@@ -449,27 +449,81 @@ def quota_retry(run, date):
 
 
 def unresolved(run):
-    return run.get('status') not in TERMINAL or run.get('phase') != 'done' or bool(run.get('cleanup_pending'))
+    return (run.get('status') not in TERMINAL or run.get('phase') != 'done'
+            or run.get('cleanup_pending') is not False or bool(run.get('reason')))
+
+
+def terminal_summary(run, date):
+    """完了済みの観測からだけ結果を組み立てる。`done` 単独は証拠にしない。"""
+    if run.get('phase') != 'done':
+        return None
+    if run.get('status') == 'no-change':
+        collection = run.get('collection')
+        if (isinstance(collection, dict) and all(type(collection.get(k)) is int and collection[k] == 0
+                                                for k in ('accepted', 'removals'))):
+            return '変更なし\n'
+        return None
+    if run.get('status') != 'published' or type(run.get('verified_rows')) is not int or run['verified_rows'] < 1:
+        return None
+    receipt = run.get('receipt')
+    if (not isinstance(receipt, dict) or receipt.get('status') != 'published'
+            or receipt.get('pages_match') is not True or receipt.get('site_match') is not True
+            or any(not isinstance(receipt.get(k), str) or not receipt[k].strip()
+                   for k in ('summary', 'tokyo_pr', 'site_pr'))):
+        return None
+    return f'{date}：{receipt["summary"]}\n\n東京：{receipt["tokyo_pr"]}\nサイト：{receipt["site_pr"]}\n'
+
+
+def cleanup_retry_ready(state, date):
+    key = date.isoformat()
+    runs = state['runs']
+    run = runs.get(key, {})
+    return (key not in state.get('abandoned', {}) and state.get('last_seen') == key
+            and run.get('cleanup_pending') is True and terminal_summary(run, date) is not None
+            and not any(day != key and unresolved(value) for day, value in runs.items()))
 
 
 def thread_outcome(root, date, status, now=None):
     key = date.isoformat()
     result = {'date': key, 'status': status, 'thread_action': 'keep-open'}
-    runs = read_state(root)['runs']
+    state = read_state(root)
+    runs = state['runs']
     run = runs.get(key, {})
-    if (root / 'STOP').exists():
+    if (root / 'STOP').exists() or key in state.get('abandoned', {}):
         return result
     outstanding = {day for day, value in runs.items() if unresolved(value)}
-    if not outstanding and (status == 'not-due' or
-            (status == 'duplicate' and run.get('status') in TERMINAL) or
-            (status in TERMINAL and status == run.get('status'))):
+    terminal_status = status == 'duplicate' or (status in TERMINAL and status == run.get('status'))
+    if not outstanding and status == 'not-due':
         result['thread_action'] = 'settle'
+    elif not outstanding and terminal_status and state.get('last_seen') == key:
+        summary = terminal_summary(run, date)
+        try:
+            if summary is not None and (root / 'RESULT.md').read_text() == summary:
+                result['thread_action'] = 'settle'
+        except FileNotFoundError:
+            pass
+    elif (terminal_status or status == 'failed') and cleanup_retry_ready(state, date):
+        result['thread_action'] = 'retry-cleanup'
     elif status == 'failed' and outstanding == {key} and (due := quota_retry(run, date)):
         now = now or dt.datetime.now(JST)
         retry_at = max(due, now + dt.timedelta(minutes=1))
         if retry_at < retry_deadline(date):
             result.update(thread_action='retry-collection', retry_at=retry_at.isoformat())
     return result
+
+
+def is_due(now):
+    return now.date() >= FIRST and now.weekday() == 4 and now.time() >= dt.time(9, 5)
+
+
+def check_completion(root, date, now):
+    """同じlock内でローカル証拠のみを読む。収集や公開はしない。"""
+    state = read_state(root)
+    key = date.isoformat()
+    status = ('duplicate' if key in state['runs'] else
+              'not-due' if date == now.date() and not is_due(now) and (root / 'state.json').is_file()
+              else 'unconfirmed')
+    return thread_outcome(root, date, status, now)
 
 
 def validate_retry_base(config, worktree, site_worktree):
@@ -491,16 +545,23 @@ def validate_retry_base(config, worktree, site_worktree):
 
 def finish_cleanup(root, state, run, config, date):
     # 結果の保存前に落ちても、次回は公開や収集に戻らず片付けだけをやり直す。
+    summary = terminal_summary(run, date)
+    if summary is None:
+        raise RuntimeError('片付け前に終了証拠を確定する必要がある')
     cleanup = (['STOP中。片付けは未完了'] if (root / 'STOP').exists() else cleanup_worktrees(config, date))
-    result = run.get('receipt', {})
-    key = date.isoformat()
-    summary = ('変更なし\n' if run['status'] == 'no-change' else
-               f'{key}：{result["summary"]}\n\n東京：{result["tokyo_pr"]}\nサイト：{result["site_pr"]}\n')
     (root / 'RESULT.md').write_text(summary + ''.join(f'{line}\n' for line in cleanup))
     run['cleanup_pending'] = bool(cleanup)
     if not cleanup:
         run.pop('reason', None)
     save(root / 'state.json', state)
+
+
+def retry_cleanup(root, config, date):
+    state = read_state(root)
+    if (root / 'STOP').exists() or not cleanup_retry_ready(state, date):
+        raise RuntimeError('片付け限定の復旧条件が成立しない。実行しない')
+    finish_cleanup(root, state, state['runs'][date.isoformat()], config, date)
+    return 'duplicate'
 
 
 def tick(root, config, date, resume=False, retry_collection=False, now=None):
@@ -514,8 +575,8 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
         return 'abandoned'
     previous = state['runs'].get(key)
     if previous and previous['status'] in TERMINAL:
-        if previous.get('phase') == 'done' and previous.get('cleanup_pending'):
-            finish_cleanup(root, state, previous, config, date)
+        if resume and cleanup_retry_ready(state, date):
+            return retry_cleanup(root, config, date)
         return 'duplicate'
     if retry_collection:
         due = quota_retry(previous or {}, date)
@@ -563,7 +624,8 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
             report = module.validate(packet['additions'], packet['removals'], json.loads((worktree / 'spots.json').read_text()), date)
             save(scratch / 'collection-check.json', report)
             if not packet['additions'] and not packet['removals']:
-                run.update(status='no-change', phase='done', cleanup_pending=True)
+                run.update(status='no-change', phase='done', cleanup_pending=True,
+                           collection={'accepted': 0, 'removals': 0})
                 state['last_seen'] = key
                 save(state_path, state)
                 finish_cleanup(root, state, run, config, date)
@@ -664,6 +726,8 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument('--resume', type=dt.date.fromisoformat)
     mode.add_argument('--retry-collection', type=dt.date.fromisoformat)
+    mode.add_argument('--retry-cleanup', type=dt.date.fromisoformat)
+    mode.add_argument('--check-completion', type=dt.date.fromisoformat)
     mode.add_argument('--preflight', type=dt.date.fromisoformat)
     args = parser.parse_args()
     now = dt.datetime.now(JST)
@@ -671,7 +735,7 @@ def main():
         print(json.dumps({'label': 'com.sakimyto.tokyo-date-spots-weekly', 'first': '2026-11-20T09:05:00+09:00',
                           'run_at_load': False, 'state': str(args.state_dir)}, ensure_ascii=False))
         return 0
-    date = args.resume or args.retry_collection or now.date()
+    date = args.resume or args.retry_collection or args.retry_cleanup or args.check_completion or now.date()
     root = args.state_dir.resolve()
     root.mkdir(parents=True, exist_ok=True)
     with (root / 'run.lock').open('a+') as lock:
@@ -680,16 +744,19 @@ def main():
         except BlockingIOError:
             print(json.dumps({'date': date.isoformat(), 'status': 'busy', 'thread_action': 'keep-open'}))
             return 0
-        if args.preflight:
+        if args.check_completion:
+            print(json.dumps(check_completion(root, date, now), ensure_ascii=False))
+        elif args.preflight:
             config = json.loads((root / 'config.json').read_text())
             print(json.dumps(preflight(root, config, args.preflight), ensure_ascii=False))
         else:
-            if not args.resume and not args.retry_collection and (date < FIRST or date.weekday() != 4 or now.time() < dt.time(9, 5)):
+            if not (args.resume or args.retry_collection or args.retry_cleanup) and not is_due(now):
                 status = 'not-due'
             else:
                 config = json.loads((root / 'config.json').read_text())
                 try:
-                    status = tick(root, config, date, bool(args.resume), bool(args.retry_collection), now)
+                    status = (retry_cleanup(root, config, date) if args.retry_cleanup else
+                              tick(root, config, date, bool(args.resume), bool(args.retry_collection), now))
                 except Exception:
                     print(json.dumps(thread_outcome(root, date, 'failed'), ensure_ascii=False))
                     raise

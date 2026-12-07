@@ -10,9 +10,10 @@ T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行す�
      "$HOME/_pjsc/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist"
    ```
 
-3. 子プロセスの終了コードとJSONの `date`、`status`、`thread_action` を、`~/.codex/automation-state/tokyo-date-spots-weekly/` の `state.json` と `RESULT.md` に照合する。実行中・異常・未確認・片付け残り・未解決作業がなく、対象日付が合い、exit 0かつ `thread_action=settle` のときだけ、確認結果を短く報告して `t3_thread_organize(action="settle")` を呼ぶ。旧版では当週行が `published` または `no-change` かつ `phase=done` で、lockが空いており、STOP・未確定・結果警告・片付け残りがないことをすべて確認する。exit 0、空出力、または `NO_REPLY` だけでは閉じない。
+3. 元の対象日付・起動の終了コード・JSONの `date`、`status`、`thread_action` を保持する。起動と、同日を指定した `python3 "$HOME/.codex/automation-state/tokyo-date-spots-weekly/weekly.py" --check-completion YYYY-MM-DD` の両方でexit 0・同日・`thread_action=settle` を確認し、未解決の検査・人の判断待ちがなければ `t3_thread_organize(action="settle")` を呼んでから結果を短く報告する。これは収集・公開を再実行せず、lock下で `state.json` と `RESULT.md` を照合する。`NO_REPLY` は、この呼び出しで予定された無処理で、exit 0かつ読戻しが同日 `status=not-due`・`thread_action=settle` のときだけ正常完了として閉じる。空出力、失敗を `NO_REPLY` に言い換えたもの、別日の成功では閉じない。
 4. `thread_action=retry-collection` の場合、同じスレッドに `retry_at` の単発再開を1回だけ登録する。先に同じ日付の再開予約がないことを確認し、`schedule_task` の `bindToCurrentThread=true`、`schedule.type=once`、`clientRequestId=odekake-collect-YYYY-MM-DD` を使う。保存後に日時・スレッド・指示を読み戻す。週次登録、モデル、アカウントは変えない。単発の指示は本書の手順1、下記の再開コマンド、手順3と5を指定する。再開側から別の予約は作らない。予約した段階では閉じない。
-5. その他の異常・未確定・片付け残りは、state・ログ・スクリプト・receiptを照合して原因を特定し、承認範囲内で修正・必要な再検証を行う。コード不具合は隔離worktreeで直し、修正PRとチェックを読み戻す。元の工程に安全に戻れるなら戻る。公開結果不明を再送しない。外部通知、追加課金、権限変更、未承認の公開、main直接push、破壊操作は行わない。
+5. `retry-cleanup` の場合、`python3 "$HOME/.codex/automation-state/tokyo-date-spots-weekly/weekly.py" --retry-cleanup YYYY-MM-DD` で当週の片付けだけ1回試し、その結果で手順3を行う。他の異常・未確定はstate・ログ・receiptで原因を特定し、修正できるものは隔離worktreeで回帰テスト、通常の修正PR、必要なCI・レビュー、承認済み範囲での反映と読戻しまで進める。安全に元の工程に戻り、当週の再検証が通れば手順3で閉じる。失敗が残るか本人判断が要るなら開いたままにする。公開結果不明を再送しない。外部通知、追加課金、権限変更、未承認の公開、main直接push、破壊操作は行わない。
+6. 既に検証済みの同日作業にPRのmerge通知が遅れて届いた場合は、元の対象日とその完了証拠を手順3の読戻しで照合し、正常なら再度settleする。通知だけでは完了とせず、通知を受けて収集・push・公開・予約をやり直さない。
 
 ## 単発の収集再開コマンド
 
