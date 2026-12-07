@@ -260,6 +260,15 @@ MARK.update({'ended':'old', 'keep':'new'})
                 for note in ('', '休演日は月曜、特別ステージは12月25・26日です', '一般前売は翌年3月5日から受付開始です'):
                     self.assertIsNone(collection.listed_venue_end({**row, 'period_note': note}, schedules))
 
+    def test_stale_ballet_venue_source_does_not_allow_removal(self):
+        path = ROOT / 'venue-schedules.json'
+        row = next(r['source'] for r in json.loads(path.read_text())
+                   if r['source']['name'].startswith('チャイコフスキー・バレエ劇場'))
+        schedules = collection.load_venue_schedules(path)
+        self.assertEqual(collection.listed_venue_end(row, schedules), dt.date(2027, 1, 3))
+        stale = {**row, 'url': row['url'] + '?changed=1'}
+        self.assertIsNone(collection.listed_venue_end(stale, schedules))
+
     def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
         self.assertEqual(collection.period_end(
             '2026年12月29日〜2027年1月18日',
