@@ -213,3 +213,19 @@ test('掲載の年末年始・通常と臨時の開閉時刻は会期を延ば�
     period_note:'「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00(12/29・30は10:30開場、12/31は18:00閉場、1/3は19:00閉場、1/11・1/17は19:30閉場、最終日は17:00閉場)'};
   assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,0,19,12))', {D:[{...row}]}), true);
 });
+
+test('東京一覧のバレエは掲載URLが変われば終了を保留する', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const row = schedules.find(({source}) => source.name.startsWith('チャイコフスキー・バレエ劇場'))?.source;
+  assert.ok(row);
+  const calendar = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const check = source => runInNewContext(
+    source + 'D.map(d => isEnded(d,new Date(2027,0,4,12))).join(",")',
+    {D:[{...row}, {...row, url: row.url + '?changed=1'}]},
+  );
+  assert.equal(check(calendar), 'true,false');
+  const mutant = calendar.replace("'venue','url','period'", "'venue','period'");
+  assert.notEqual(mutant, calendar);
+  assert.equal(check(mutant), 'true,true', '掲載URLを照合しない変種を検出する');
+});
