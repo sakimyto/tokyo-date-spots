@@ -65,10 +65,11 @@ class AutomationTests(unittest.TestCase):
             collect.assert_not_called()
         with (self.root / 'run.lock').open('a+') as lock:
             fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
-            with (patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), '--resume', DATE.isoformat()]),
-                  patch('sys.stdout', new_callable=io.StringIO) as output):
-                self.assertEqual(weekly.main(), 0)
-                self.assertEqual(json.loads(output.getvalue())['thread_action'], 'keep-open')
+            for mode in ('--resume', '--check-completion', '--retry-cleanup'):
+                with (patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), mode, DATE.isoformat()]),
+                      patch('sys.stdout', new_callable=io.StringIO) as output):
+                    self.assertEqual(weekly.main(), 0)
+                    self.assertEqual(json.loads(output.getvalue())['thread_action'], 'keep-open')
 
     def test_thread_action_only_for_verified_success(self):
         path = self.root / 'state.json'
@@ -79,11 +80,12 @@ class AutomationTests(unittest.TestCase):
                     with self.subTest(status=status, prior=prior, stopped=stopped):
                         rows = {}
                         if status in ('no-change', 'published', 'duplicate'):
-                            rows[key] = {'status': 'no-change' if status == 'duplicate' else status, 'phase': 'done'}
+                            rows[key] = self.finished_run('no-change' if status == 'duplicate' else status)
+                            (self.root / 'RESULT.md').write_text(self.finished_result(rows[key]))
                         if prior != 'none':
                             rows['2026-11-13'] = ({'status': 'pending', 'phase': 'publish'} if prior == 'pending'
                                                   else {'status': 'published', 'phase': 'done', 'cleanup_pending': True})
-                        weekly.save(path, {'runs': rows})
+                        weekly.save(path, {'runs': rows, 'last_seen': key if key in rows else None})
                         if stopped:
                             (self.root / 'STOP').touch()
                         else:
@@ -94,14 +96,90 @@ class AutomationTests(unittest.TestCase):
         weekly.save(path, {'runs': {key: {'status': 'no-change', 'phase': 'collect'}}})
         self.assertEqual(weekly.thread_outcome(self.root, DATE, 'duplicate')['thread_action'], 'keep-open')
 
+    def finished_run(self, status):
+        run = {'status': status, 'phase': 'done', 'cleanup_pending': False}
+        if status == 'no-change':
+            run['collection'] = {'accepted': 0, 'removals': 0}
+        else:
+            run['verified_rows'] = 778
+            run['receipt'] = dict(status='published', summary='778件照合', pages_match=True, site_match=True,
+                                  tokyo_pr='https://github.com/sakimyto/tokyo-date-spots/pull/14',
+                                  site_pr='https://github.com/nandarona-inc/sakimytocom/pull/551')
+        return run
+
+    def finished_result(self, run):
+        if run['status'] == 'no-change':
+            return '変更なし\n'
+        receipt = run['receipt']
+        return f'{DATE}：{receipt["summary"]}\n\n東京：{receipt["tokyo_pr"]}\nサイト：{receipt["site_pr"]}\n'
+
+    def test_completion_readback_fails_closed_on_missing_or_conflicting_evidence(self):
+        key = DATE.isoformat()
+        path, result = [self.root / name for name in ('state.json', 'RESULT.md')]
+        good = self.finished_run('published')
+        no_change = self.finished_run('no-change')
+        for run, report, last_seen in [
+                (good, None, key), (good, self.finished_result(good) + '警告\n', key),
+                (good, self.finished_result(good).replace(key, '2026-11-27'), key),
+                (good, self.finished_result(good), '2026-11-27'),
+                (dict(good, verified_rows=0), self.finished_result(good), key),
+                (dict(good, receipt=dict(good['receipt'], site_match=False)), self.finished_result(good), key),
+                (dict(good, reason='未解決'), self.finished_result(good), key),
+                (dict(good, cleanup_pending='false'), self.finished_result(good), key),
+                (dict(no_change, collection={'accepted': False, 'removals': 0}), self.finished_result(no_change), key),
+                (dict(no_change, collection={}), self.finished_result(no_change), key)]:
+            with self.subTest(run=run, report=report, last_seen=last_seen):
+                weekly.save(path, {'runs': {key: run}, 'last_seen': last_seen})
+                if report is None:
+                    result.unlink(missing_ok=True)
+                else:
+                    result.write_text(report)
+                with (patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), '--check-completion', key]),
+                      patch('sys.stdout', new_callable=io.StringIO) as output,
+                      patch.object(weekly, 'tick') as tick):
+                    self.assertEqual(weekly.main(), 0)
+                    self.assertEqual(json.loads(output.getvalue())['thread_action'], 'keep-open')
+                    tick.assert_not_called()
+        weekly.save(path, {'runs': {key: good}, 'last_seen': key})
+        result.write_text(self.finished_result(good))
+        before = path.read_bytes(), result.read_bytes()
+        with (patch('sys.argv', ['weekly.py', '--state-dir', str(self.root), '--check-completion', key]),
+              patch('sys.stdout', new_callable=io.StringIO) as output,
+              patch.object(weekly, 'tick') as tick):
+            self.assertEqual(weekly.main(), 0)
+            self.assertEqual(json.loads(output.getvalue())['thread_action'], 'settle')
+            tick.assert_not_called()
+        self.assertEqual((path.read_bytes(), result.read_bytes()), before)
+
+    def test_completion_readback_excludes_lost_runs_and_abandoned_dates(self):
+        monday = DATE + dt.timedelta(days=3)
+        now = dt.datetime.combine(monday, dt.time(9, 5), tzinfo=weekly.JST)
+        for date, state, action in ((monday, {'runs': {}}, 'settle'), (DATE, {'runs': {}}, 'keep-open'),
+                                    (monday, {'runs': {}, 'abandoned': {monday.isoformat(): {}}}, 'keep-open'),
+                                    (monday, {'runs': {DATE.isoformat(): {'phase': 'publish'}}}, 'keep-open')):
+            weekly.save(self.root / 'state.json', state)
+            self.assertEqual(weekly.check_completion(self.root, date, now)['thread_action'], action)
+
     def test_cleanup_failure_is_not_success_and_never_recollects(self):
         with (patch.object(weekly, 'collect', return_value={'additions': [], 'removals': [], 'notes': ''}) as collect,
               patch.object(weekly, 'cleanup_worktrees', side_effect=[['dirty'], []])):
             self.assertEqual(weekly.tick(self.root, self.config, DATE), 'no-change')
-            self.assertEqual(weekly.thread_outcome(self.root, DATE, 'no-change')['thread_action'], 'keep-open')
-            self.assertEqual(weekly.tick(self.root, self.config, DATE), 'duplicate')
+            self.assertEqual(weekly.thread_outcome(self.root, DATE, 'no-change')['thread_action'], 'retry-cleanup')
+            self.assertEqual(weekly.retry_cleanup(self.root, self.config, DATE), 'duplicate')
             self.assertEqual(weekly.thread_outcome(self.root, DATE, 'duplicate')['thread_action'], 'settle')
             self.assertEqual(collect.call_count, 1)
+
+    def test_cleanup_recovery_does_not_start_a_lost_or_ambiguous_run(self):
+        key = DATE.isoformat()
+        pending = dict(self.finished_run('no-change'), cleanup_pending=True)
+        for rows in ({}, {key: {'status': 'pending', 'phase': 'publish'}},
+                     {key: dict(pending, collection={})},
+                     {key: pending, '2026-11-13': {'status': 'pending', 'phase': 'publish'}}):
+            weekly.save(self.root / 'state.json', {'runs': rows})
+            with patch.object(weekly, 'finish_cleanup') as finish:
+                with self.assertRaises(RuntimeError):
+                    weekly.retry_cleanup(self.root, self.config, DATE)
+                finish.assert_not_called()
 
     def test_claude_quota_retains_only_safe_fields(self):
         now = dt.datetime(2026, 12, 4, 9, 5, tzinfo=weekly.JST)
@@ -316,7 +394,7 @@ class AutomationTests(unittest.TestCase):
     def test_approved_run_publishes_once_and_releases_weekly_slots(self):
         impl = dict(status='ready', summary='test', tokyo_head='t', site_head='s', site_worktree=str(ROOT))
         review = dict(approved=True, findings=[], tokyo_head='t', site_head='s')
-        receipt = dict(status='published', summary='test', tokyo_pr='T', site_pr='S')
+        receipt = self.finished_run('published')['receipt']
         with (patch.object(weekly, 'collect', return_value=self.valid_packet()),
               patch.object(weekly, 'validate_collection'), patch.object(weekly, 'validate_heads'),
               patch.object(weekly, 'run_quality', return_value={}), patch.object(weekly, 'validate_quality'),
@@ -325,6 +403,7 @@ class AutomationTests(unittest.TestCase):
               patch.object(weekly, 'cleanup_worktrees', return_value=[]) as cleanup,
               patch.object(weekly, 'codex', side_effect=[impl, review, receipt]) as codex):
             self.assertEqual(weekly.tick(self.root, self.config, DATE), 'published')
+            self.assertEqual(weekly.thread_outcome(self.root, DATE, 'published')['thread_action'], 'settle')
             self.assertEqual(weekly.tick(self.root, self.config, DATE), 'duplicate')
             self.assertEqual([call.args[2] for call in codex.call_args_list], ['implement','review','publish'])
             remote.assert_called_once_with(ROOT, impl, receipt)
