@@ -12,6 +12,18 @@ STRINGS = ('genre', 'name', 'area', 'desc', 'url', 'period', 'venue', 'reservati
 NONEMPTY = ('genre', 'name', 'area', 'desc', 'url', 'venue', 'kind', 'source_evidence')
 WEEKDAY_GROUP = r'[月火水木金土日祝][月火水木金土日祝曜]*'
 WEEKDAY_SUFFIX = re.compile(rf'{WEEKDAY_GROUP}(?:[・〜～~]{WEEKDAY_GROUP})*(?:開催|限定|のみ)?')
+CLOCK = r'(?:[01]?\d|2[0-3]):[0-5]\d'
+HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
+POSSIBLE_EXTRA_RUN = re.compile(
+    r'別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定'
+)
+NOTE_DATE = re.compile(
+    r'(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日'
+    r'((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)'
+)
+NOTE_WEEKDAY = re.compile(r'\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）')
+SCHEDULE_SOURCE_FIELDS = ('genre', 'name', 'venue', 'url', 'period', 'period_note')
+WEEKDAY_ANNOTATION = re.compile(r'^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)')
 
 
 def canonical_url(url):
@@ -31,7 +43,7 @@ def period_intervals(text, note=''):
         year = int(first[1] or year)
         try:
             start = dt.date(year, int(first[2]), int(first[3]))
-            tail = re.sub(r'^[（(][^）)]*[）)]', '', part[first.end():]).strip()
+            tail = WEEKDAY_ANNOTATION.sub('', part[first.end():]).strip()
             last = re.match(r'([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日', tail)
             if last:
                 # 曜日だけなら会期は延びない。追加開催などの未対応の末尾は終了の根拠にしない。
@@ -45,7 +57,9 @@ def period_intervals(text, note=''):
                 if end < start:
                     return None
                 intervals.extend([(start, start), (end, end)] if separator == '・' else [(start, end)])
-            elif '1日のみ' in tail + note or tail == 'のみ':
+            elif tail in ('のみ', '1日のみ') or (
+                note.strip() == '1日のみ' and (not tail or HOURS_ONLY.fullmatch(tail))
+            ):
                 intervals.append((start, start))
             else:
                 return None
@@ -57,6 +71,86 @@ def period_intervals(text, note=''):
 def period_bounds(text, note=''):
     intervals = period_intervals(text, note)
     return (min(s for s, _ in intervals), max(e for _, e in intervals)) if intervals else None
+
+
+def note_may_extend(note, start, end):
+    for clause in re.split(r'[。；;\n]', note):
+        dates = re.sub(r'(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)', r'\1年\2月\3日', NOTE_WEEKDAY.sub('', clause))
+        dates = re.sub(r'(?<![\d/])(\d{1,2})\s*/\s*(\d{1,2})(?!\d)', r'\1月\2日', dates)
+        for match in NOTE_DATE.finditer(dates):
+            year, month, day, relative_days = match.groups()
+            month, first = int(month), int(day)
+            following = list(map(int, re.findall(r'\d{1,2}', relative_days)))
+            if year:
+                y = int(year)
+            elif start.year != end.year and month >= start.month:
+                y = start.year
+            else:
+                y = end.year + int(end.month >= 11 and month <= 2)
+            try:
+                if any(d < first or dt.date(y, month, d) > end for d in [first, *following]):
+                    return True
+            except ValueError:
+                return True
+    return False
+
+
+def period_end(text, note=''):
+    # An explicit additional run leaves the end unconfirmed until represented in the schedule.
+    if POSSIBLE_EXTRA_RUN.search(text) or POSSIBLE_EXTRA_RUN.search(note):
+        return None
+    # An explicit end date can prove expiry without implying a start or active interval.
+    until = re.fullmatch(r'\s*(\d{4})年(\d{1,2})月(\d{1,2})日まで\s*', text)
+    if until:
+        try:
+            end = dt.date(*map(int, until.groups()))
+        except ValueError:
+            return None
+        # A note may add another run. Accept only an exact restatement of the same end.
+        note = note.strip().replace('（', '(').replace('）', ')')
+        if not note or note == f'終了が近い({end.month}/{end.day}まで)':
+            return end
+        return None
+    bounds = period_bounds(text, note)
+    return bounds[1] if bounds and not note_may_extend(note, *bounds) else None
+
+
+def load_venue_schedules(path):
+    """Check the explicit venue schedule before it can justify an expiry."""
+    schedules = {}
+    records = json.loads(path.read_text())
+    if not isinstance(records, list):
+        raise ValueError('会場別日程は配列が必要')
+    for record in records:
+        source = record['source']
+        if set(source) != set(SCHEDULE_SOURCE_FIELDS) or not all(isinstance(v, str) for v in source.values()):
+            raise ValueError('会場別日程の照合項目が不正')
+        key = tuple(source[field] for field in SCHEDULE_SOURCE_FIELDS)
+        intervals = []
+        for performance in record['performances']:
+            venue = performance['venue']
+            start, end = (dt.date.fromisoformat(performance[k]) for k in ('start', 'end'))
+            if (not isinstance(venue, str) or not venue.strip() or start > end
+                    or start.isoformat() != performance['start'] or end.isoformat() != performance['end']):
+                raise ValueError('会場別日程の会場・日付が不正')
+            if venue == source['venue']:
+                intervals.append((start, end))
+        if not intervals or not source['venue'] or key in schedules:
+            raise ValueError('会場別日程に掲載会場の日程がない、または重複')
+        if not canonical_url(record['evidence']).startswith('https://'):
+            raise ValueError('会場別日程の公式根拠URLが不正')
+        schedules[key] = sorted(intervals)
+    return schedules
+
+
+def listed_venue_end(row, schedules):
+    key = tuple(row.get(field, '') for field in SCHEDULE_SOURCE_FIELDS)
+    if intervals := schedules.get(key):
+        return max(end for _, end in intervals)
+    if any(source[:2] == key[:2] for source in schedules):
+        # A recorded schedule is out of date. Require a fresh source match before removal.
+        return None
+    return period_end(row['period'], row.get('period_note', ''))
 
 
 def period_phase(text, date, note=''):
@@ -77,6 +171,7 @@ def confirmed_venue(row):
 
 
 def validate(additions, removals, baseline, date):
+    schedules = load_venue_schedules(ROOT / 'venue-schedules.json')
     if not isinstance(additions, list) or not isinstance(removals, list):
         raise ValueError('COLLECTED.jsonとREMOVE.jsonは配列が必要')
     names = {row['name'].strip() for row in baseline}
@@ -101,8 +196,8 @@ def validate(additions, removals, baseline, date):
                 raise ValueError('kindはイベントまたは常設が必要')
             if row['kind'] == 'イベント' and not row['period'].strip():
                 raise ValueError('イベントの会期がない')
-            period = period_bounds(row['period'], row.get('period_note', ''))
-            if period and period[1] < date:
+            end = listed_venue_end(row, schedules)
+            if end and end < date:
                 raise ValueError('追加候補の会期が終了済み')
             name, url = row['name'].strip(), canonical_url(row['url'])
             if name in names:
@@ -125,8 +220,8 @@ def validate(additions, removals, baseline, date):
             old = existing.get(key)
             if not old or old['period'] != row['period'] or canonical_url(old['url']) != canonical_url(row['url']):
                 raise ValueError('既存行の会期・URLと一致しない')
-            bounds = period_bounds(row['period'], old.get('period_note', ''))
-            if not bounds or bounds[1] >= date or old.get('kind') == '常設':
+            end = listed_venue_end(old, schedules)
+            if not end or end >= date or old.get('kind') == '常設':
                 raise ValueError('終了確定の期間イベントではない（常設・開業日・当日以降終了を保持）')
             if key in removed_keys:
                 raise ValueError('除外候補内で重複')

@@ -26,7 +26,7 @@ def rebuild(output, date, source=ROOT):
     for path in PIPELINE.iterdir():
         if path.suffix in ('.py', '.json') and path.name != 'rebuild.py':
             shutil.copyfile(path, output / path.name)
-    for name in ('spots.json', 'tpl.html', 'build.py'):
+    for name in ('spots.json', 'venue-schedules.json', 'tpl.html', 'build.py'):
         shutil.copyfile(source / name, output / name)
     for name in STEPS:
         subprocess.run([sys.executable, '-B', name], cwd=output, check=True)

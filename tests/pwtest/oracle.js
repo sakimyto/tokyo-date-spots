@@ -3,6 +3,7 @@ const fs = require('node:fs');
 const path = require('node:path');
 const ROOT = path.resolve(process.env.SPOTS_ROOT || path.join(__dirname, '../..'));
 const data = JSON.parse(fs.readFileSync(path.join(ROOT, 'spots.json'), 'utf8'));
+const schedules = JSON.parse(fs.readFileSync(path.join(ROOT, 'venue-schedules.json'), 'utf8'));
 const html = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const updated = html.match(/最終更新\s+(\d{4}-\d{2}-\d{2})/);
 const today = process.env.TEST_DATE || updated?.[1];
@@ -19,14 +20,17 @@ function dateNumber(year, month, day) {
 function intervals(period = '', note = '') {
   let year;
   const result = [];
-  for (const part of period.split('、')) {
+  for (const original of period.split('、')) {
+    const part = original.replace(/(^\s*(?:\d{4}年)?\d{1,2}月\d{1,2}日)(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)/, '$1');
     const tokens = [...part.replace('1日のみ', '').matchAll(/(?:(\d{4})年)?(?:(\d+)月)?(\d+)日/g)].slice(0, 2);
     const first = tokens[0];
     if (!first || !first[2] || (!first[1] && !year) || part.slice(0, first.index).trim()) return null;
     year = Number(first[1] || year);
     const start = dateNumber(year, Number(first[2]), Number(first[3]));
     if (tokens.length === 1) {
-      if (!(part + note).includes('1日のみ') && !part.endsWith('のみ')) return null;
+      const tail = part.slice(first.index + first[0].length).trim();
+      const hasClockOnly = /^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail);
+      if (!['のみ', '1日のみ'].includes(tail) && !(note.trim() === '1日のみ' && (!tail || hasClockOnly))) return null;
       result.push([start, start]);
     } else if (tokens.length === 2) {
       const last = tokens[1];
@@ -51,13 +55,18 @@ function bounds(period = '', note = '') {
 function confirmedOpen(note = '', date) {
   const day = Number(date.replaceAll('-', ''));
   const weekday = '日月火水木金土'[new Date(date + 'T00:00:00Z').getUTCDay()];
-  const flags = /休[館園場業催演止み]|定休日|非開催|開催なし|除外日/;
-  const ending = /(?:休[館園場業催演止み]|非開催|開催なし)$/;
+  const flags = /休[館園場業催演映止み]|定休日|非開催|開催なし|除外日/;
+  const ending = /(?:休[館園場業催演映止み]|非開催|開催なし)$/;
   for (const text of note.split(/[。；;]/)) {
     const line = text.trim();
     if (!flags.test(line)) continue;
-    const condition = line.replace(ending, '').replace(/は$/, '');
-    if (condition === line) return false;
+    const dates = /^「?休[館園場業催演映止]日[：:]([^」]+)」?$/.exec(line)
+      || /^休[館園場業催演映止]日「([^」]+)」$/.exec(line);
+    const unquoted = line.replace(/^「|」$/g, '');
+    if (!dates && !ending.test(unquoted)) return false;
+    const condition = (dates ? dates[1] : unquoted.replace(ending, '').replace(/施設点検のため$/, '').replace(/は$/, '')).trim()
+      .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
+      .split(/\s*(?:および|及び|と|、)\s*/).join('・');
     const repeat = /^(?:毎週)?([日月火水木金土])曜(?:日)?$/.exec(condition);
     if (repeat) {if (repeat[1] === weekday) return false; continue;}
     const [start, ...remaining] = condition.split('・');
@@ -73,11 +82,40 @@ function confirmedOpen(note = '', date) {
 }
 
 function phase(row, date) {
-  const ranges = intervals(row.period, row.period_note);
+  const candidates = schedules.filter(entry => entry.source.genre === row.genre && entry.source.name === row.name);
+  const record = candidates.find(entry => Object.entries(entry.source).every(([key, value]) => row[key] === value));
+  const listed = record?.performances.filter(show => show.venue === row.venue);
+  const scoped = listed?.length > 0;
+  const ranges = scoped
+    ? listed.map(({start, end}) => [Number(start.replaceAll('-', '')), Number(end.replaceAll('-', ''))])
+    : intervals(row.period, row.period_note);
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
   if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
-  return now > Math.max(...ranges.map(r=>r[1])) ? 'ended' : 'soon';
+  const end = Math.max(...ranges.map(r=>r[1]));
+  if (now <= end) return 'soon';
+  if (scoped) return 'ended';
+  if (candidates.length) return 'unknown';
+  const start = Math.min(...ranges.map(r=>r[0]));
+  const note = row.period_note || '';
+  if (/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note)) return 'unknown';
+  const calendar = note
+    .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
+    .replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g, '$1年$2月$3日')
+    .replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1月$2日');
+  for (const [, year, month, day, rest] of calendar.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
+    const endYear = Math.floor(end / 10000);
+    const endMonth = Math.floor(end / 100) % 100;
+    const firstYear = Math.floor(start / 10000);
+    const firstMonth = Math.floor(start / 100) % 100;
+    const y = year ? +year : firstYear !== endYear && +month >= firstMonth ? firstYear : endYear + Number(endMonth >= 11 && +month <= 2);
+    try {
+      for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
+        if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
+      }
+    } catch {return 'unknown';}
+  }
+  return 'ended';
 }
 
 function prefecture(area) {

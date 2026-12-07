@@ -12,7 +12,8 @@ withBrowser(async browser => {
   const scratch = fs.mkdtempSync(path.join(base, 'ui-mutations-'));
   const detected = [];
   const cases = [
-    {name:'SPLIT_PERIOD',before:'d._rs=ranges(d.period,d.period_note);',after:'d._rs=ranges(d.period,d.period_note);if(d._rs)d._rs=d._rs.slice(0,1);',date:'2026-12-24',filters:{}},
+    {name:'SPLIT_PERIOD',before:'d._rs=ranges(d.period,d.period_note);',after:'d._rs=ranges(d.period,d.period_note);if(d._rs)d._rs=d._rs.slice(0,1);',date:'2026-12-24',filters:{now:true}},
+    {name:'VENUE_SPLIT',before:'d._rs=verified;',after:'d._rs=verified.slice(0,1);',date:'2027-02-07',filters:{now:true}},
     {name:'SINGLE_NOTE',before:'ranges(d.period,d.period_note)',after:'ranges(d.period)',date:'2027-01-02',filters:{}},
     {name: 'NO_EXPIRED', before: '(st.ended||!isEnded(d,t))', after: 'true',
       date: futureDate(today), filters: {}},
@@ -30,7 +31,8 @@ withBrowser(async browser => {
         const errors = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.clock.setFixedTime(new Date(variant.date + 'T12:00:00+09:00'));
-        await page.goto(pathToFileURL(file).href + '#g=' + encodeURIComponent('すべて'));
+        const timeFilter = variant.filters.now && !variant.click ? '&now=1' : '';
+        await page.goto(pathToFileURL(file).href + '#g=' + encodeURIComponent('すべて') + timeFilter);
         if (variant.click) {await page.click('#fSoon'); await page.click('#fNow');}
         const actual = await page.locator('article').evaluateAll(items => items.map(item => Number(item.dataset.id)));
         const expected = select(data, variant.date, variant.filters);

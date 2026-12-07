@@ -102,26 +102,49 @@ function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
     if(!m||!(m[1]||year))return null;year=+(m[1]||year);
     var month=+m[2],day=+m[3],s=new Date(year,month-1,day);
     if(s.getFullYear()!==year||s.getMonth()!==month-1||s.getDate()!==day)return null;
-    var tail=part.slice(m[0].length).replace(/^[（(][^）)]*[）)]/,'').trim();
+    var tail=part.slice(m[0].length).replace(/^(?:\([日月火水木金土祝](?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:・[日月火水木金土祝])*）)/,'').trim();
     var e=/^([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日/.exec(tail);
     if(e){if(e[0]!==tail)return null;var ey=e[2]?+e[2]:year,em=e[3]?+e[3]:month,ed=+e[4],end=new Date(ey,em-1,ed,23,59,59,999);
       if(end.getFullYear()!==ey||end.getMonth()!==em-1||end.getDate()!==ed)return null;
       if(!e[2]&&end<s)end=new Date(ey+1,em-1,ed,23,59,59,999);if(end<s)return null;
       if(e[1]==='・'){out.push([s,new Date(year,month-1,day,23,59,59,999)]);out.push([new Date(end.getFullYear(),end.getMonth(),ed),end]);}
       else out.push([s,end]);
-    }else if((tail+(n||'')).includes('1日のみ')||tail==='のみ')out.push([s,new Date(year,month-1,day,23,59,59,999)]);
+    }else if(tail==='のみ'||tail==='1日のみ'||((n||'').trim()==='1日のみ'&&(!tail||/^(?:[01]?\d|2[0-3]):[0-5]\d(?:\s*[〜～~]\s*(?:[01]?\d|2[0-3]):[0-5]\d)?$/.test(tail))))out.push([s,new Date(year,month-1,day,23,59,59,999)]);
     else return null;
   }return out.sort(function(a,b){return a[0]-b[0];});}
-D.forEach(function(d){d._rs=ranges(d.period,d.period_note);d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];});
+var venueSchedules=__VENUE_SCHEDULES__;
+function listedVenueRanges(d){
+  var candidates=venueSchedules.filter(function(record){return record.source.genre===d.genre&&record.source.name===d.name;});
+  if(!candidates.length)return undefined;
+  var entry=candidates.find(function(record){
+    return ['genre','name','venue','url','period','period_note'].every(function(k){return record.source[k]===d[k];});
+  });
+  if(!entry)return null;
+  function localDay(day){var p=day.split('-').map(Number);return new Date(p[0],p[1]-1,p[2]);}
+  var selected=entry.performances.filter(function(show){return show.venue===d.venue;}).map(function(show){
+    var end=localDay(show.end);end.setHours(23,59,59,999);
+    return [localDay(show.start),end];
+  });
+  return selected.length?selected.sort(function(a,b){return a[0]-b[0];}):null;
+}
+D.forEach(function(d){
+  d._rs=ranges(d.period,d.period_note);
+  var verified=listedVenueRanges(d);
+  if(verified){d._rs=verified;d._venueVerified=true;}
+  if(verified===null)d._venueStale=true;
+  d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];
+});
 function opensOn(note,t){
-  var restricted=/休(?:館|園|場|業|催|演|止|み)|定休日|非開催|開催なし|除外日/;
-  var word='(?:休館|休園|休場|休業|休催|休演|休止|休み|非開催|開催なし)';
+  var restricted=/休(?:館|園|場|業|催|演|映|止|み)|定休日|非開催|開催なし|除外日/;
+  var word='(?:休館|休園|休場|休業|休催|休演|休映|休止|休み|非開催|開催なし)';
   var weekday=new RegExp('^(?:毎週)?([日月火水木金土])曜(?:日)?は?'+word+'$');
-  var dated=new RegExp('^(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日((?:・\\d{1,2}日)*)は?'+word+'$');
+  var dated=new RegExp('^(?:(\\d{4})年)?(\\d{1,2})月(\\d{1,2})日((?:・\\d{1,2}日)*)は?(?:施設点検のため)?'+word+'$');
   return (note||'').split(/[。；;]/).map(function(part){return part.trim();}).filter(function(part){return restricted.test(part);}).every(function(part){
     var w=weekday.exec(part);
     if(w)return '日月火水木金土'[t.getDay()]!==w[1];
-    var m=dated.exec(part);
+    var label=/^(休[館園場業催演映止])日(?:[：:]\s*(.+)|「([^」]+)」)$/.exec(part.replace(/^「(.*)」$/, '$1'));
+    var clause=label?(label[2]||label[3]).trim()+'は'+label[1]:part.replace(/^「|」$/g,'');
+    var m=dated.exec(clause.replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g,'').replace(/\s*(?:および|及び|と|、)\s*/g,'・'));
     if(!m)return false;
     var y=+(m[1]||t.getFullYear()),month=+m[2];
     return [m[3]].concat(Array.from(m[4].matchAll(/(\d{1,2})日/g),function(match){return match[1];})).every(function(n){
@@ -140,7 +163,20 @@ function inPeriod(d,t){return !!(d._rs&&d._rs.some(function(r){return r[0]<=t&&t
 function isNow(d,t){t=t||tokyoToday();return inPeriod(d,t)&&opensOn(d.period_note,t);}
 function isSoon(d,t){t=t||tokyoToday();return !!(d._rs&&!inPeriod(d,t)&&d._rs.some(function(r){return t<r[0];}));}
 function nextStart(d,t){return d._rs.find(function(r){return t<r[0];})[0];}
-function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]);}
+function noteMayExtend(note,start,end){
+  note=note||'';
+  if(/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note))return true;
+  var text=note.replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g,'').replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g,'$1年$2月$3日').replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g,'$1月$2日');
+  var ey=end.getFullYear(), em=end.getMonth()+1, sy=start.getFullYear(), sm=start.getMonth()+1;
+  return Array.from(text.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)).some(function(match){
+    var month=+match[2], first=+match[3], y=match[1]?+match[1]:sy!==ey&&month>=sm?sy:ey+(em>=11&&month<=2?1:0);
+    return [first].concat((match[4].match(/\d+/g)||[]).map(Number)).some(function(d){
+      var date=new Date(y,month-1,d);
+      return d<first||date.getFullYear()!==y||date.getMonth()+1!==month||date.getDate()!==d||date>end;
+    });
+  });
+}
+function isEnded(d,t){t=t||tokyoToday();return !!(d._r&&t>d._r[1]&&!d._venueStale&&(d._venueVerified||!noteMayExtend(d.period_note,d._r[0],d._r[1])));}
 function daysTo(a,t){var x=new Date(a.getFullYear(),a.getMonth(),a.getDate()),y=new Date(t.getFullYear(),t.getMonth(),t.getDate());return Math.round((x-y)/864e5);}
 var st={g:"話題",q:"",a:"",fav:false,now:false,soon:false,ended:false,baby:false,rain:false};
 function readHash(){var h=location.hash.replace(/^#/,"");var p=new URLSearchParams(h);

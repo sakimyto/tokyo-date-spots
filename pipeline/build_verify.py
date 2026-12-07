@@ -1,4 +1,4 @@
-import json,csv,time,subprocess
+import json,csv,time,subprocess,sys
 from collections import Counter
 import importlib.util
 spec=importlib.util.spec_from_file_location('v','verify.py')
@@ -28,7 +28,7 @@ for r in rows:
     out.append(dict(genre=r['genre'],name=r['name'],area=r['area'],desc=r['desc'],url=r['url'],period=r['period'],url_status=us,url_note=note,period_note=pn,trending=r['genre']=='話題'))
 json.dump(out,open('spots.json','w'),ensure_ascii=False,indent=1)
 w=csv.DictWriter(open('spots.csv','w',encoding='utf-8-sig',newline=''),fieldnames=out[0].keys());w.writeheader();w.writerows(out)
-open('index.html','w').write(open('tpl.html').read().replace('__DATA__',json.dumps(out,ensure_ascii=False)).replace('__UPDATED__','2026-10-19'))
+subprocess.run([sys.executable, '-B', 'build.py', '2026-10-19'], check=True)
 print(Counter(o['genre'] for o in out));print(Counter(o['url_status'] for o in out))
 for o in out:
     if o['url_status']!='ok': print(o['url_status'],o['name'])

@@ -90,8 +90,142 @@ test('公開テンプレートの休業日ガードを無効にすると閉業�
   assert.equal(runInNewContext(actual.replace(guard, '') + prefix + call), true);
 });
 
+test('明記された休映日・休館日だけを開催中から外す', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const actual = tpl.slice(tpl.indexOf('function opensOn('), tpl.indexOf('var tokyoCalendar='));
+  const calendar = [
+    ['2026年12月15日〜2026年12月27日', '休映日「12月21日(月)」。上映時間は公式PDFで案内(未確認)',
+      [['2026-12-21', false], ['2026-12-22', true]]],
+    ['2027年2月5日〜2027年2月21日', '「休館日：2月8日（月曜日）および15日（月曜日）」',
+      [['2027-02-07', true], ['2027-02-08', false], ['2027-02-09', true], ['2027-02-15', false], ['2027-02-16', true]]],
+    ['2026年12月29日〜2027年1月18日', '「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00',
+      [['2026-12-29', true], ['2027-01-01', false], ['2027-01-02', false], ['2027-01-03', true]]],
+    ['2026年11月28日〜2027年2月14日', '「2027年1月13日(水)は施設点検のため休場」。天候などで開催日や時間が変わる場合あり',
+      [['2026-12-04', true], ['2027-01-13', false], ['2027-01-14', true]]],
+  ];
+  for (const [period, note, days] of calendar) {
+    for (const [day, isOpen] of days) {
+      const [y, m, d] = day.split('-').map(Number);
+      assert.equal(runInNewContext(actual + 'opensOn(note, new Date(y,m-1,d,12))', {note, y, m, d}), isOpen, day);
+      assert.equal(phase({period, period_note: note}, day), isOpen ? 'now' : 'unknown');
+    }
+  }
+});
+
+test('曜日以外の開始日注記や公開日は終了判定に使わない', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const actual = tpl.slice(tpl.indexOf('function ranges('), tpl.indexOf('var venueSchedules='));
+  for (const [period, note] of [
+    ['2026年11月1日(別途12月26日〜12月31日も開催)〜2026年11月29日', ''],
+    ['2026年11月30日公開', '1日のみ'],
+    ['2026年11月30日開業', '配布は1日のみ'],
+  ]) {
+    assert.equal(runInNewContext(actual + 'ranges(period, note)', {period, note}), null);
+    assert.equal(phase({period, period_note: note}, '2026-12-04'), 'permanent');
+  }
+});
+
 test('未対応の会期末尾条件を開催中にも終了にも使わない', () => {
   const period = '2026年11月1日〜2026年11月29日 月曜休館';
   for (const date of ['2026-11-06', '2026-11-30'])
     assert.equal(phase({period, period_note:''}, date), 'permanent');
+});
+
+test('補足に会期後の日付があれば通常一覧に残す', () => {
+  const fs = require('node:fs');
+  const path = require('node:path');
+  const tpl = fs.readFileSync(path.join(__dirname, '../../tpl.html'), 'utf8');
+  const start = tpl.includes('function noteMayExtend(') ? tpl.indexOf('function noteMayExtend(') : tpl.indexOf('function isEnded(');
+  const actual = tpl.slice(start, tpl.indexOf('function daysTo('));
+  const period = '2026年11月1日〜2026年11月29日';
+  for (const note of ['12月26日・27日は同会場で開催', '12月26日・27日の公演あり', '11月25日〜30日', '2026-12-26']) {
+    const item = '{_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:note}';
+    assert.equal(runInNewContext(actual + 'isEnded(' + item + ', new Date(2026,11,26,12))', {note}), false, note);
+    assert.equal(phase({period, period_note:note}, '2026-12-26'), 'unknown', note);
+  }
+  const short = '11/29〜30に公演あり';
+  const yearEnd = {period: '2026年12月29日〜2027年1月18日', period_note: '12/29・30は10:30開場、12/31は18:00閉場'};
+  assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:short},new Date(2026,10,30,12))', {short}), false);
+  assert.equal(phase({period, period_note:short}, '2026-11-30'), 'unknown');
+  for (const note of ['11月29日（日）および30日（月）開催', '11月29日(日)、30日(月)公演']) {
+    assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,10,1),new Date(2026,10,29,23,59)],period_note:note},new Date(2026,10,30,12))', {note}), false);
+    assert.equal(phase({period, period_note:note}, '2026-11-30'), 'unknown');
+  }
+  assert.equal(runInNewContext(actual + 'isEnded({_r:[new Date(2026,11,29),new Date(2027,0,18,23,59)],period_note:note},new Date(2027,0,19,12))', {note:yearEnd.period_note}), true);
+  assert.equal(phase(yearEnd, '2027-01-19'), 'ended');
+});
+
+test('両第九は掲載会場の最終日まで表示し、別会場の日程では延ばさない', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  for (const [prefix, last] of [['都響スペシャル「第九」', 25], ['東京フィル ベートーヴェン『第九』', 13]]) {
+    const row = schedules.find(({source}) => source.name.startsWith(prefix))?.source;
+    assert.ok(row, prefix);
+    function status(source) {
+      return runInNewContext(source + `
+        const listed = D[0], revised = D[1], alias = D[2];
+        const noon = day => new Date(2026,11,day,12);
+        [
+          isNow(listed,noon(last)), isEnded(listed,noon(last)), isEnded(listed,noon(last+1)),
+          isEnded(listed,new Date(2027,0,8,12)), isEnded(revised,noon(last+1)),
+          isEnded(alias,new Date(2026,10,30,12))
+        ].join(',');
+      `, {last, D: [
+        {...row},
+        {...row, period_note: row.period_note + '。12月31日にも同会場で公演'},
+        {...row, venue: '東京芸術劇場（コンサートホール）', period: '2026年11月1日〜29日',
+          period_note: '11月30日（月）コンサートホールでも公演'},
+      ]});
+    }
+    const expected = 'true,false,true,true,false,false';
+    assert.equal(status(dates), expected, prefix);
+    assert.notEqual(status(dates.replace('var verified=listedVenueRanges(d);','var verified=null;')), expected);
+  }
+});
+
+test('前売・抽選のある実掲載は公式の会場日程を使い、補足変更では終了を保留する', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  for (const [prefix, month, day] of [['宝塚歌劇 花組『エリザベート』', 1, 7], ['ふわふわんだーシナモロールパーク', 0, 17]]) {
+    const row = schedules.find(({source}) => source.name.startsWith(prefix))?.source;
+    assert.ok(row, prefix);
+    const fixture = (note) => ({...row, period_note: note});
+    const revised = ['', '休演日は月曜、特別ステージは12月25・26日です', '一般前売は翌年3月5日から受付開始です'].map(fixture);
+    const result = runInNewContext(dates + `
+        [isEnded(D[0],new Date(2027,month,day,12)),
+         isEnded(D[0],new Date(2027,month,day+1,12)),
+         ...D.slice(1).map(row => isEnded(row,new Date(2027,month,day+1,12)))].join(',');
+      `, {D:[{...row},...revised],month,day});
+    assert.equal(result, 'false,true,false,false,false', prefix);
+  }
+});
+
+test('掲載の年末年始・通常と臨時の開閉時刻は会期を延ばさない', () => {
+  const {html} = require('./oracle');
+  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const row = {period:'2026年12月29日〜2027年1月18日',
+    period_note:'「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00(12/29・30は10:30開場、12/31は18:00閉場、1/3は19:00閉場、1/11・1/17は19:30閉場、最終日は17:00閉場)'};
+  assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,0,19,12))', {D:[{...row}]}), true);
+});
+
+test('東京一覧のバレエは掲載URLが変われば終了を保留する', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const row = schedules.find(({source}) => source.name.startsWith('チャイコフスキー・バレエ劇場'))?.source;
+  assert.ok(row);
+  const calendar = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const check = source => runInNewContext(
+    source + 'D.map(d => isEnded(d,new Date(2027,0,4,12))).join(",")',
+    {D:[{...row}, {...row, url: row.url + '?changed=1'}]},
+  );
+  assert.equal(check(calendar), 'true,false');
+  const mutant = calendar.replace("'venue','url','period'", "'venue','period'");
+  assert.notEqual(mutant, calendar);
+  assert.equal(check(mutant), 'true,true', '掲載URLを照合しない変種を検出する');
 });
