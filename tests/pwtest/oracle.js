@@ -82,7 +82,8 @@ function confirmedOpen(note = '', date) {
 }
 
 function phase(row, date) {
-  const record = schedules.find(entry => Object.entries(entry.source).every(([key, value]) => row[key] === value));
+  const candidates = schedules.filter(entry => entry.source.genre === row.genre && entry.source.name === row.name);
+  const record = candidates.find(entry => Object.entries(entry.source).every(([key, value]) => row[key] === value));
   const listed = record?.performances.filter(show => show.venue === row.venue);
   const scoped = listed?.length > 0;
   const ranges = scoped
@@ -94,34 +95,25 @@ function phase(row, date) {
   const end = Math.max(...ranges.map(r=>r[1]));
   if (now <= end) return 'soon';
   if (scoped) return 'ended';
+  if (candidates.length) return 'unknown';
   const start = Math.min(...ranges.map(r=>r[0]));
   const note = row.period_note || '';
   if (/別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定/.test(note)) return 'unknown';
-  const calendar = note.normalize('NFKC')
+  const calendar = note
     .replace(/\([日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*\)|（[日月火水木金土祝](?:曜(?:日)?)?(?:・[日月火水木金土祝])*）/g, '')
     .replace(/(?<!\d)(\d{4})[-/](\d{1,2})[-/](\d{1,2})(?!\d)/g, '$1年$2月$3日')
     .replace(/(?<![\d/])(\d{1,2})\s*\/\s*(\d{1,2})(?!\d)/g, '$1月$2日');
-  const ticket = /^(?:友の会抽選|先行抽選|一般前売|一般発売|一般販売|チケット発売|事前予約)(?:(?:は|が|[：:])\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?(?:\s*[〜～~]\s*(?:(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?|\d{1,2}日))?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?(?:\s*(?:から開始済み|より開始|から開始|締切|開始|終了|から|より|まで))?|\s*\(\s*(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?(?:\s*[〜～~]\s*(?:(?:(?:\d{4}年|(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先]))\s*(?:の\s*)?)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?|\d{1,2}日))?(?:\s*(?:[01]?\d|2[0-3]):[0-5]\d)?\s*\)(?:\s*(?:は)?(?:締切|開始|終了))?)$/;
-  const hours = /^(?:最終日|(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?(?:\s*(?:・|[〜～~―–-]|と)\s*(?:(?:\d{4}年\s*)?\d{1,2}\s*月\s*\d{1,2}(?!\d)(?:\s*日)?|\d{1,2}(?:\s*日)?))*)\s*(?:は|[：:])\s*(?:[01]?\d|2[0-3]):[0-5]\d\s*(?:[〜～~―–-]\s*(?:[01]?\d|2[0-3]):[0-5]\d|開場|閉場|開館|閉館|開園|閉園)$/;
-  const typical = /^\s*[」』]?\s*通常(?:[01]?\d|2[0-3]):[0-5]\d\s*[〜～~―–-]\s*(?:[01]?\d|2[0-3]):[0-5]\d\s*\(([^()]*)\)\s*$/;
-  const endYear = Math.floor(end / 10000), endMonth = Math.floor(end / 100) % 100;
-  const firstYear = Math.floor(start / 10000), firstMonth = Math.floor(start / 100) % 100;
-  for (const clause of calendar.split(/[。；;\n]/)) {
-    if (clause.split(/[・、,]|\s+\/\s+/).map(part => part.trim()).every(part => ticket.test(part))) continue;
-    if (/(?:翌(?:々)?年|再?来年|次の?年|年明け|翌シーズン|来シーズン|[0-9０-９一二三四五六七八九十百数]+\s*年\s*(?:半\s*)?[後先])/.test(clause)) return 'unknown';
-    const slotText = typical.exec(clause)?.[1] ?? clause;
-    const operatingOnly = slotText.split('、').every(part => hours.test(part.trim()))
-      || (/休(?:館|園|場|業|催|演|映|止|室)|定休日/.test(clause) && !/公演|開催|上演|上映|会場|日程|催し|追加|延長|実施|行い|行わ|やり|もあり/.test(clause));
-    for (const [, year, month, day, rest] of clause.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})(?!\d)(?:\s*日)?((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
-      const crossesWithTwoYears = !year && firstYear !== endYear && +month >= firstMonth;
-      if (crossesWithTwoYears && !operatingOnly) return 'unknown';
-      const y = year ? +year : crossesWithTwoYears ? firstYear : endYear + Number(endMonth >= 11 && +month <= 2);
-      try {
-        for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
-          if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
-        }
-      } catch {return 'unknown';}
-    }
+  for (const [, year, month, day, rest] of calendar.matchAll(/(?<!\d)(?:(\d{4})年\s*)?(\d{1,2})\s*月\s*(\d{1,2})\s*日((?:\s*(?:[・〜～~、,]|および|及び|と)\s*\d{1,2}(?:\s*日)?(?![\d年月/:]))*)/g)) {
+    const endYear = Math.floor(end / 10000);
+    const endMonth = Math.floor(end / 100) % 100;
+    const firstYear = Math.floor(start / 10000);
+    const firstMonth = Math.floor(start / 100) % 100;
+    const y = year ? +year : firstYear !== endYear && +month >= firstMonth ? firstYear : endYear + Number(endMonth >= 11 && +month <= 2);
+    try {
+      for (const d of [+day, ...(rest.match(/\d+/g) || []).map(Number)]) {
+        if (d < +day || dateNumber(y, +month, d) > end) return 'unknown';
+      }
+    } catch {return 'unknown';}
   }
   return 'ended';
 }

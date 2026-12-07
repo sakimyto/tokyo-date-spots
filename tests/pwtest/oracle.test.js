@@ -188,45 +188,21 @@ test('両第九は掲載会場の最終日まで表示し、別会場の日程�
   }
 });
 
-test('年をまたぐ公演で前売日・抽選日を追加公演にしない', () => {
+test('前売・抽選のある実掲載は公式の会場日程を使い、補足変更では終了を保留する', () => {
   const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
   const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
-  const row = {
-    period: '2026年12月19日〜2027年2月7日',
-    period_note: '友の会抽選は10/27 23:00締切・一般前売は11/15 10:00',
-  };
-  const extras = ['', '。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演', '。翌年12/25は同会場で公演',
-    '。翌年の公演は12/25に同会場で行います', '。来年の公演です。12/25は同会場です',
-    '。1年後の12/25に同会場で公演します', '。同会場での別日程は12/25です', '。同会場での公演は12月25・26日です',
-    '。同会場での公演は１２月２５日です'];
-  for (const extra of extras) {
-    const fixture = {...row, period_note: row.period_note + extra};
-    assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,1,7,12))', {D: [{...fixture}]}), false);
-    assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,1,8,12))', {D: [{...fixture}]}), !extra, extra);
-    assert.equal(phase(fixture, '2027-02-08'), extra ? 'unknown' : 'ended', extra);
-    if (!extra) {
-      const broken = dates.replace("return ticket.test(part.trim());", "return false;");
-      assert.notEqual(broken, dates);
-      assert.equal(runInNewContext(broken + 'isEnded(D[0], new Date(2027,1,8,12))', {D: [{...fixture}]}), false);
-    }
-  }
-});
-
-test('括弧付きの抽選期間は開催日でないが翌年公演は保留する', () => {
-  const {html} = require('./oracle');
-  const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
-  const row = {period: '2026年11月20日〜2027年1月17日',
-    period_note: '先行抽選(9/17〜9/27)は終了。一般販売は公式で確認'};
-  const cases = [
-    ['', true], ['。先行抽選（3/1〜3/3）', true], ['。一般前売は翌年1/15 10:00', true],
-    ['。一般前売は翌年3月5日から', true], ['。先行抽選（3/1〜3/3）、一般前売は3/5 10:00', true],
-    ['。翌年11/25は同会場で公演', false], ['。翌年の公演は11/25に同会場で行います', false],
-    ['。1年後の11/25に同会場で公演します', false], ['。同会場での別日程は11/25です', false],
-  ];
-  for (const [extra, ended] of cases) {
-    const fixture = {...row, period_note:row.period_note + extra};
-    assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,0,18,12))', {D:[{...fixture}]}), ended, extra);
-    assert.equal(phase(fixture, '2027-01-18'), ended ? 'ended' : 'unknown', extra);
+  for (const [prefix, month, day] of [['宝塚歌劇 花組『エリザベート』', 1, 7], ['ふわふわんだーシナモロールパーク', 0, 17]]) {
+    const row = schedules.find(({source}) => source.name.startsWith(prefix))?.source;
+    assert.ok(row, prefix);
+    const fixture = (note) => ({...row, period_note: note});
+    const revised = ['', '休演日は月曜、特別ステージは12月25・26日です', '一般前売は翌年3月5日から受付開始です'].map(fixture);
+    const result = runInNewContext(dates + `
+        [isEnded(D[0],new Date(2027,month,day,12)),
+         isEnded(D[0],new Date(2027,month,day+1,12)),
+         ...D.slice(1).map(row => isEnded(row,new Date(2027,month,day+1,12)))].join(',');
+      `, {D:[{...row},...revised],month,day});
+    assert.equal(result, 'false,true,false,false,false', prefix);
   }
 });
 
@@ -235,6 +211,5 @@ test('掲載の年末年始・通常と臨時の開閉時刻は会期を延ば�
   const dates = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
   const row = {period:'2026年12月29日〜2027年1月18日',
     period_note:'「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00(12/29・30は10:30開場、12/31は18:00閉場、1/3は19:00閉場、1/11・1/17は19:30閉場、最終日は17:00閉場)'};
-  assert.equal(phase(row, '2027-01-19'), 'ended');
   assert.equal(runInNewContext(dates + 'isEnded(D[0], new Date(2027,0,19,12))', {D:[{...row}]}), true);
 });

@@ -81,33 +81,91 @@
   {
     "source": {
       "genre": "舞台・ミュージカル・ライブ",
-      "name": "チャイコフスキー・バレエ劇場『くるみ割り人形』『白鳥の湖』(東京国際フォーラム ホールA)",
-      "venue": "東京国際フォーラム ホールA",
-      "url": "https://www.koransha.com/ballet/tchaikovsky/",
-      "period": "2026年12月20日・2027年1月3日",
-      "period_note": "『くるみ割り人形』は4歳から、『白鳥の湖』は小学生から入場可。めぐろパーシモンホール公演(12/18・19)は完売"
+      "name": "宝塚歌劇 花組『エリザベート』(東京宝塚劇場)",
+      "venue": "東京宝塚劇場",
+      "url": "https://kageki.hankyu.co.jp/revue/2026/elisabeth/index.html",
+      "period": "2026年12月19日〜2027年2月7日",
+      "period_note": "友の会抽選は10/27 23:00締切・一般前売は11/15 10:00"
     },
-    "evidence": "https://www.koransha.com/ballet/tchaikovsky/",
+    "evidence": "https://kageki.hankyu.co.jp/revue/2026/elisabeth/schedule_tokyo.html",
     "performances": [
       {
-        "venue": "めぐろパーシモンホール 大ホール",
-        "start": "2026-12-18",
-        "end": "2026-12-18"
-      },
-      {
-        "venue": "めぐろパーシモンホール 大ホール",
+        "venue": "東京宝塚劇場",
         "start": "2026-12-19",
-        "end": "2026-12-19"
-      },
-      {
-        "venue": "東京国際フォーラム ホールA",
-        "start": "2026-12-20",
         "end": "2026-12-20"
       },
       {
-        "venue": "東京国際フォーラム ホールA",
-        "start": "2027-01-03",
+        "venue": "東京宝塚劇場",
+        "start": "2026-12-22",
+        "end": "2026-12-27"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2026-12-29",
+        "end": "2026-12-30"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-02",
         "end": "2027-01-03"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-05",
+        "end": "2027-01-10"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-12",
+        "end": "2027-01-14"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-16",
+        "end": "2027-01-17"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-19",
+        "end": "2027-01-21"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-23",
+        "end": "2027-01-24"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-01-27",
+        "end": "2027-01-31"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-02-02",
+        "end": "2027-02-04"
+      },
+      {
+        "venue": "東京宝塚劇場",
+        "start": "2027-02-06",
+        "end": "2027-02-07"
+      }
+    ]
+  },
+  {
+    "source": {
+      "genre": "話題",
+      "name": "ふわふわんだーシナモロールパーク",
+      "venue": "東京ドームシティ Gallery AaMo",
+      "url": "https://cinnamorollpark.sanrio.co.jp/",
+      "period": "2026年11月20日〜2027年1月17日",
+      "period_note": "先行抽選(9/17〜9/27)は終了。一般販売は公式で確認"
+    },
+    "evidence": "https://corporate.sanrio.co.jp/news/20260917.html",
+    "performances": [
+      {
+        "venue": "東京ドームシティ Gallery AaMo",
+        "start": "2026-11-20",
+        "end": "2027-01-17"
       }
     ]
   }

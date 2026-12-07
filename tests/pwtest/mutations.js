@@ -13,7 +13,7 @@ withBrowser(async browser => {
   const detected = [];
   const cases = [
     {name:'SPLIT_PERIOD',before:'d._rs=ranges(d.period,d.period_note);',after:'d._rs=ranges(d.period,d.period_note);if(d._rs)d._rs=d._rs.slice(0,1);',date:'2026-12-24',filters:{now:true}},
-    {name:'VENUE_SPLIT',before:'d._rs=verified;',after:'d._rs=verified.slice(0,1);',date:'2027-01-03',filters:{now:true}},
+    {name:'VENUE_SPLIT',before:'d._rs=verified;',after:'d._rs=verified.slice(0,1);',date:'2027-02-07',filters:{now:true}},
     {name:'SINGLE_NOTE',before:'ranges(d.period,d.period_note)',after:'ranges(d.period)',date:'2027-01-02',filters:{}},
     {name: 'NO_EXPIRED', before: '(st.ended||!isEnded(d,t))', after: 'true',
       date: futureDate(today), filters: {}},

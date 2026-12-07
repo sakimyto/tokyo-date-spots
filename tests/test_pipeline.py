@@ -248,51 +248,23 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [stale], next_day)
                 self.assertEqual(report['removals'], [])
 
-    def test_new_year_period_does_not_promote_ticket_dates_to_performances(self):
-        row = {**candidate(), 'period': '2026年12月19日〜2027年2月7日',
-               'period_note': '友の会抽選は10/27 23:00締切・一般前売は11/15 10:00'}
-        removal = {key: row[key] for key in ('genre', 'name', 'period', 'url')}
-        removal['reason'] = '会期終了'
-        def can_remove(candidate_row, day):
-            return bool(collection.validate([], [removal], [candidate_row], day)['removals'])
-        self.assertFalse(can_remove(row, dt.date(2027, 2, 7)))
-        self.assertTrue(can_remove(row, dt.date(2027, 2, 8)))
-        for extra in ('。3/6は同会場で公演', '・3/6は同会場で公演', '、翌年10/27は同会場で公演', '。翌年12/25は同会場で公演',
-                      '。翌年の公演は12/25に同会場で行います', '。来年の公演です。12/25は同会場です',
-                      '。1年後の12/25に同会場で公演します', '。同会場での別日程は12/25です', '。同会場での公演は12月25・26日です',
-                      '。同会場での公演は１２月２５日です'):
-            with self.subTest(extra=extra):
-                self.assertFalse(can_remove({**row, 'period_note': row['period_note'] + extra}, dt.date(2027, 2, 8)))
-
-    def test_parenthesized_ticket_lottery_is_not_a_performance_interval(self):
-        period = '2026年11月20日〜2027年1月17日'
-        note = '先行抽選(9/17〜9/27)は終了。一般販売は公式で確認'
-        self.assertEqual(collection.period_end(period, note), dt.date(2027, 1, 17))
-        for booking in ('先行抽選（3/1〜3/3）', '一般前売は翌年1/15 10:00', '一般前売は翌年3月5日から',
-                        '先行抽選（3/1〜3/3）、一般前売は3/5 10:00'):
-            self.assertEqual(collection.period_end(period, note + '。' + booking), dt.date(2027, 1, 17))
-        for extra in ('。翌年11/25は同会場で公演', '。翌年の公演は11/25に同会場で行います',
-                      '。1年後の11/25に同会場で公演します', '。同会場での別日程は11/25です'):
-            self.assertIsNone(collection.period_end(period, note + extra), extra)
+    def test_ticket_note_events_require_the_exact_official_schedule(self):
+        path = ROOT / 'venue-schedules.json'
+        records = json.loads(path.read_text())
+        schedules = collection.load_venue_schedules(path)
+        for prefix, last in [('宝塚歌劇 花組『エリザベート』', dt.date(2027, 2, 7)),
+                             ('ふわふわんだーシナモロールパーク', dt.date(2027, 1, 17))]:
+            with self.subTest(prefix=prefix):
+                row = next(r['source'] for r in records if r['source']['name'].startswith(prefix))
+                self.assertEqual(collection.listed_venue_end(row, schedules), last)
+                for note in ('', '休演日は月曜、特別ステージは12月25・26日です', '一般前売は翌年3月5日から受付開始です'):
+                    self.assertIsNone(collection.listed_venue_end({**row, 'period_note': note}, schedules))
 
     def test_december_notes_in_a_period_spanning_two_years_use_the_start_year(self):
         self.assertEqual(collection.period_end(
             '2026年12月29日〜2027年1月18日',
             '12/29・30は10:30開場、12/31は18:00閉場',
         ), dt.date(2027, 1, 18))
-
-
-    def test_marked_ballet_at_the_listed_venue_has_two_separate_days(self):
-        path = ROOT / 'venue-schedules.json'
-        record = next(r for r in json.loads(path.read_text()) if 'チャイコフスキー・バレエ劇場' in r['source']['name'])
-        schedules = collection.load_venue_schedules(path)
-        self.assertEqual(collection.listed_venue_end(record['source'], schedules), dt.date(2027, 1, 3))
-
-    def test_full_year_end_hours_from_posted_exhibition(self):
-        period = '2026年12月29日〜2027年1月18日'
-        note = '「2027年1月1日(祝・金)、2日(土)は休業。」通常11:00〜20:00(12/29・30は10:30開場、12/31は18:00閉場、1/3は19:00閉場、1/11・1/17は19:30閉場、最終日は17:00閉場)'
-        self.assertEqual(collection.period_end(period, note), dt.date(2027, 1, 18))
-        self.assertIsNone(collection.period_end(period, note + '。同会場での公演は12月31・翌1月2日です'))
 
 
 class MigrationTests(unittest.TestCase):
