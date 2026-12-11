@@ -48,7 +48,7 @@ Playwrightは固定版を使い、AI専用Chrome for Testingをheadlessで起動
 
 ## 週次適用と公開
 
-1. Claude Codeの`COLLECTED.json`、`REMOVE.json`、`NOTES.md`、`MODEL.txt`を受け取る。採用判断を作り替えず、必須フィールド・型・既存名・クエリを除いた公式URLの重複を機械検査する。不備行は理由を記録して除外する。有効追加30件未満なら週次適用とpushを止める。
+1. 収集工程の`COLLECTED.json`、`REMOVE.json`、`NOTES.md`、`MODEL.txt`を受け取る。採用判断を作り替えず、必須フィールド・型・既存名・クエリを除いた公式URLの重複を機械検査する。不備行は理由を記録して除外する。有効追加30件未満なら週次適用とpushを止める。
 2. 追加を新しい`batchN_weekly.py`へ収録し、mergeの読み込みへ加える。終了確定イベントを各元ソース・最終JSONから外す。親子・話題の複製も確認する。
 3. 上記の再構築を当週の日付で実行する。再構築前後の既存行維持、終了行の再混入なし、JSON・CSV・HTML一致、再実行の一致を検査する。公開5ファイルをルートへ反映し、画面テストをもう一度通す。
 4. 差分と機密検査を確認し、日本語のcommitを作る。作者は必要に応じて`sakimyto <21049958+sakimyto@users.noreply.github.com>`を使う。force push、rebase、hookの省略は禁止。

@@ -1,4 +1,4 @@
-{{date}}の週次更新を実装する。東京のworktreeは{{worktree}}、収集成果物は{{scratch}}/collect。採用判断はClaude成果物を正とし、pipeline/check_collection.pyによる検査結果に従う。PUBLISH.mdと.loop/weekly.mdを読む。
+{{date}}の週次更新を実装する。東京のworktreeは{{worktree}}、収集成果物は{{scratch}}/collect。採用判断は収集成果物を正とし、pipeline/check_collection.pyによる検査結果に従う。PUBLISH.mdと.loop/weekly.mdを読む。
 
 新しい週次batchへ追加し、終了イベントを全ての必要な元ソースと最終JSONから外す。既存順のmerge→rain→build→CSV生成を実行し、残存行の全フィールド、JSON/CSV/HTML同期、再実行一致を検査する。東京の tests/pwtest に pnpm install --frozen-lockfile で依存を入れる。コミット後のPythonとPlaywrightの固定検査は週次ランナーが実行する。検査を緩めない。
 

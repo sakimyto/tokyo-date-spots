@@ -36,7 +36,6 @@ def install_copy(args):
               'site_repo': str(Path.home() / '_pjsc/sakimytocom'),
               'node': shutil.which('node') or '/opt/homebrew/bin/node',
               'delegate': str(Path.home() / '.codex/skills/curumi-codex-delegate/scripts/delegate-task.mjs'),
-              'claude': shutil.which('claude') or str(Path.home() / '.local/bin/claude'),
               'codex': shutil.which('codex') or str(Path.home() / '.bun/bin/codex')}
     config_path = TARGET / 'config.json'
     if config_path.exists():
@@ -44,7 +43,7 @@ def install_copy(args):
         if not isinstance(existing, dict):
             raise RuntimeError('既存configが不正。上書きしない')
         config.update(existing)
-    for key in ('claude', 'codex', 'node', 'delegate'):
+    for key in ('codex', 'node', 'delegate'):
         if not Path(config[key]).is_file():
             raise RuntimeError(key + ' CLIが見つからない')
     for name in ('codex-entry.py', 'learnings.md'):

@@ -1,6 +1,6 @@
 # 東京おでかけ先の週次更新（odekake-weekly）
 
-T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行する。旧plistが呼ぶ `weekly.py` の実行コピーが収集・実装・独立確認・公開を担当する。[実行契約](../../.loop/weekly.md)と[停止・再開](../../automation/README.md)の条件は変えない。
+T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行する。旧plistが呼ぶ `weekly.py` の実行コピーがCodexによる収集・実装・独立確認・公開を担当する。[実行契約](../../.loop/weekly.md)と[停止・再開](../../automation/README.md)の条件は変えない。
 
 1. 旧LaunchAgent `com.sakimyto.tokyo-date-spots-weekly` を `launchctl print gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly` で確認する。登録がある場合と確認できない場合は実行せず、スレッドを開いておく。旧の登録・停止状態を変更しない。
 2. 次を1回実行し、終了を待つ。
@@ -17,7 +17,7 @@ T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行す�
 
 ## 単発の収集再開コマンド
 
-以下の `2026-12-04` はJSONが示した対象日付に置き換える。旧plistの実行環境を使用し、週次の実行コピーを呼ぶ。再開条件と実行日付は実行コピーがlock内で検査する。
+切替前のClaude枠不足で既に予約した分も、このコマンドでCodexが収集する。CodexのCLI失敗から新たな自動再開予約は作らない。以下の `2026-12-04` はJSONが示した対象日付に置き換える。旧plistの実行環境を使用し、週次の実行コピーを呼ぶ。再開条件と実行日付は実行コピーがlock内で検査する。
 
 ```sh
 python3 - 2026-12-04 <<'PY'
