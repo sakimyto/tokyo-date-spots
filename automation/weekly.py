@@ -13,12 +13,16 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import unicodedata
 import urllib.request
 from zoneinfo import ZoneInfo
 
 JST = ZoneInfo('Asia/Tokyo')
-COLLECT_MODEL = 'claude-opus-5-5'
+COLLECT_MODEL = 'gpt-6.2-sol'
+COLLECT_EFFORT = 'high'
+LEGACY_COLLECT_MODEL = 'claude-opus-5-5'
+SESSION_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')
 FIRST = dt.date(2026, 11, 20)
 DEFAULT = Path.home() / '.codex/automation-state/tokyo-date-spots-weekly'
 TERMINAL = ('published', 'no-change')
@@ -53,12 +57,6 @@ class CommandFailed(RuntimeError):
     def __init__(self, returncode, output):
         super().__init__(f'CLI exit={returncode}。認証・検査・権限の確認が必要')
         self.output = output
-
-
-class CollectionQuota(RuntimeError):
-    def __init__(self, detail):
-        super().__init__('Claudeの週次利用枠に到達（429 / usage_limit_reached）')
-        self.detail = detail
 
 
 def command(args, cwd, prompt=None, timeout=120, env=None, checks=False):
@@ -226,67 +224,70 @@ def prompt(root, phase, values):
     return text
 
 
-def claude_quota(result):
-    return (isinstance(result, dict) and result.get('is_error') is True
-            and result.get('api_error_status') == 429 and result.get('api_error_type') == 'rate_limit_error'
-            and result.get('api_error') == 'usage_limit_reached')
-
-
 def retry_deadline(date):
     return dt.datetime.combine(date + dt.timedelta(days=7), dt.time(9, 5), tzinfo=JST)
 
 
-def quota_retry_at(detail, now, date):
-    # Claudeの構造化エラーから、実際に観測したJSTの書式だけを受け付ける。
-    if not isinstance(detail, str):
-        return None
-    match = re.search(r'resets ([A-Z][a-z]{2}) (\d{1,2}) at (\d{1,2})(?::([0-5]\d))?(am|pm) \(Asia/Tokyo\)', detail)
-    if not match:
-        return None
-    month_name, day, hour, minute, ampm = match.groups()
-    months = 'Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec'.split()
-    if month_name not in months or not 1 <= int(hour) <= 12:
-        return None
-    for year in (now.year, now.year + 1):
-        try:
-            reset = dt.datetime(year, months.index(month_name) + 1, int(day),
-                                int(hour) % 12 + (12 if ampm == 'pm' else 0), int(minute or 0), tzinfo=JST)
-        except ValueError:
-            continue
-        retry_at = reset + dt.timedelta(minutes=5)
-        if now < reset and retry_at < retry_deadline(date):
-            return retry_at.isoformat()
-    return None
+def collect_input(worktree):
+    # 収集CLIへcheckout・HOMEの検索手段を渡さない。公開済みの掲載情報だけを送る。
+    spots = json.loads((worktree / 'spots.json').read_text())
+    fields = ('genre', 'name', 'url', 'period', 'period_note', 'kind', 'venue')
+    rows = [{field: row.get(field, '') for field in fields} for row in spots]
+    schedules = json.loads((worktree / 'venue-schedules.json').read_text())
+    return json.dumps({'spots': rows, 'venue_schedules': schedules}, ensure_ascii=False, separators=(',', ':'))
+
+
+def collection_turn(output):
+    start, count, completed, searched = None, 0, False, False
+    for line in output.splitlines():
+        event = json.loads(line)
+        kind = event.get('type') if isinstance(event, dict) else None
+        if completed:
+            raise ValueError('events after turn completion')
+        if kind == 'thread.started' and start is None and count == 0:
+            start = event.get('thread_id')
+        elif kind == 'turn.started' and start and count == 0:
+            count = 1
+        elif kind in ('item.started', 'item.updated', 'item.completed') and count == 1:
+            item_kind = event.get('item', {}).get('type')
+            if item_kind not in ('agent_message', 'reasoning', 'web_search', 'todo_list'):
+                raise ValueError('unexpected collection tool')
+            searched |= (kind == 'item.completed' and item_kind == 'web_search')
+        elif kind == 'turn.completed' and count == 1:
+            tokens = event.get('usage', {}).get('output_tokens')
+            if type(tokens) is not int or tokens <= 0:
+                raise ValueError('missing output tokens')
+            completed = True
+        else:
+            raise ValueError('incomplete or failed Codex turn')
+    if not (completed and searched and isinstance(start, str) and SESSION_ID.fullmatch(start)):
+        raise ValueError('missing Codex session or web search')
+    return start, tokens
 
 
 def collect(config, worktree, scratch, text):
-    tools = 'Read,Glob,Grep,WebSearch,WebFetch'
-    try:
-        output = command([config['claude'], '--print', '--model', COLLECT_MODEL,
-                          '--tools', tools, '--allowedTools', tools, '--permission-mode', 'dontAsk',
-                          '--strict-mcp-config', '--mcp-config', '{"mcpServers":{}}',
-                          '--output-format', 'json', '--json-schema', json.dumps(COLLECT_SCHEMA)],
-                         worktree, text, timeout=3600)
-    except CommandFailed as error:
+    source_head = head(worktree)
+    with tempfile.TemporaryDirectory(prefix='codex-collect-', dir=scratch) as tmp:
+        cwd = Path(tmp).resolve()
+        schema = cwd / 'schema.json'
+        response = cwd / 'response.json'
+        save(schema, COLLECT_SCHEMA)
+        args = [
+            config['codex'], '-a', 'never', 'exec', '--ignore-user-config', '--skip-git-repo-check',
+            '--sandbox', 'read-only', '--ephemeral', '--json', '--model', COLLECT_MODEL,
+            '-c', f'model_reasoning_effort="{COLLECT_EFFORT}"', '-c', 'web_search="live"',
+            '--disable', 'shell_tool', '--disable', 'unified_exec', '--disable', 'plugins',
+            '--disable', 'hooks', '--disable', 'multi_agent_v2',
+            '--output-schema', str(schema), '--output-last-message', str(response), '-',
+        ]
+        env = {key: os.environ[key] for key in ('HOME', 'USER', 'LOGNAME', 'PATH', 'TMPDIR', 'LANG', 'LC_ALL', 'TZ')
+               if key in os.environ}
+        output = command(args, cwd, text + '\n\n公開データ（JSON）\n' + collect_input(worktree), timeout=3600, env=env)
         try:
-            result = json.loads(error.output)
-        except ValueError:
-            result = None
-        if claude_quota(result):
-            raise CollectionQuota(result.get('result')) from None
-        raise
-    result = json.loads(output)
-    if claude_quota(result):
-        raise CollectionQuota(result.get('result'))
-    usages = result.get('modelUsage')
-    models = list(usages) if isinstance(usages, dict) else []
-    usage = usages.get(COLLECT_MODEL) if models else None
-    if (result.get('is_error') or not models or models[0] != COLLECT_MODEL or not isinstance(usage, dict)
-            or result.get('model', COLLECT_MODEL) != COLLECT_MODEL
-            or usage.get('canonicalModel') != COLLECT_MODEL or type(usage.get('outputTokens')) is not int
-            or usage['outputTokens'] <= 0):
-        raise RuntimeError('Claudeの実モデルが指定と一致しない、または収集失敗')
-    packet = result.get('structured_output')
+            session, tokens = collection_turn(output)
+            packet = json.loads(response.read_text())
+        except (OSError, ValueError, AttributeError) as error:
+            raise RuntimeError('Codexの収集応答・完了証跡が不正') from error
     if (not isinstance(packet, dict) or set(packet) != {'additions', 'removals', 'notes'}
             or not isinstance(packet['notes'], str) or not all(isinstance(packet[key], list) for key in ('additions', 'removals'))):
         raise RuntimeError('収集の構造化出力が不正')
@@ -295,11 +296,11 @@ def collect(config, worktree, scratch, text):
     save(folder / 'COLLECTED.json', packet['additions'])
     save(folder / 'REMOVE.json', packet['removals'])
     (folder / 'NOTES.md').write_text(packet['notes'] + '\n')
-    (folder / 'MODEL.txt').write_text(models[0] + '\n')
+    (folder / 'MODEL.txt').write_text(COLLECT_MODEL + '\n')
     save(folder / 'MODEL-AUDIT.json', {
-        'version': 1, 'source_head': head(worktree), 'first_model': models[0],
-        'canonical_model': usage['canonicalModel'], 'output_tokens': usage['outputTokens'],
-        'input_hashes': collection_hashes(folder),
+        'version': 2, 'source_head': source_head, 'provider': 'codex',
+        'requested_model': COLLECT_MODEL, 'reasoning_effort': COLLECT_EFFORT,
+        'session_id': session, 'output_tokens': tokens, 'input_hashes': collection_hashes(folder),
     })
     return packet
 
@@ -313,11 +314,18 @@ def validate_collection(scratch, source_head):
     folder = scratch / 'collect'
     try:
         audit = json.loads((folder / 'MODEL-AUDIT.json').read_text())
-        valid = (isinstance(audit, dict) and audit.get('version') == 1
-                 and audit.get('source_head') == source_head
-                 and audit.get('first_model') == audit.get('canonical_model') == COLLECT_MODEL
+        valid = (isinstance(audit, dict) and audit.get('source_head') == source_head
                  and type(audit.get('output_tokens')) is int and audit['output_tokens'] > 0
                  and audit.get('input_hashes') == collection_hashes(folder))
+        if valid and audit.get('version') == 1:
+            valid = audit.get('first_model') == audit.get('canonical_model') == LEGACY_COLLECT_MODEL
+        elif valid and audit.get('version') == 2:
+            session = audit.get('session_id')
+            valid = (audit.get('provider') == 'codex' and audit.get('requested_model') == COLLECT_MODEL
+                     and audit.get('reasoning_effort') == COLLECT_EFFORT and isinstance(session, str)
+                     and SESSION_ID.fullmatch(session) is not None)
+        else:
+            valid = False
     except (OSError, ValueError):
         valid = False
     if not valid:
@@ -434,6 +442,7 @@ def read_state(root):
 
 
 def quota_retry(run, date):
+    # 旧Claude 429由来の保存済み単発だけを受け継ぐ。Codex異常からは生成しない。
     if (run.get('status') != 'needs-reconciliation' or run.get('phase') != 'collect'
             or run.get('attempts') != 1 or run.get('auto_retried') or run.get('failure_kind') != 'claude-quota'
             or any(key in run for key in ('collection', 'implementation', 'quality', 'review', 'receipt', 'verified_rows'))):
@@ -589,6 +598,8 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
     if unsettled and (not resume or set(unsettled) != {key}):
         raise RuntimeError('未完了の週がある。receipt照合後に--resumeで再開する')
     scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
+    if retry_collection and scratch.exists() and any(scratch.iterdir()):
+        raise RuntimeError('収集再開のスクラッチに既存の証跡がある。再照合が必要')
     scratch.mkdir(parents=True, exist_ok=True)
     run = previous or {'status': 'pending', 'phase': 'prepare', 'attempts': 0}
     run['attempts'] += 1
@@ -679,11 +690,6 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
         if run['status'] not in TERMINAL:
             run['status'] = 'needs-reconciliation'
         run.update(reason=str(error), updated_at=dt.datetime.now(JST).isoformat())
-        if isinstance(error, CollectionQuota):
-            run['failure_kind'] = 'claude-quota'
-            due = quota_retry_at(error.detail, now, date)
-            if due:
-                run['retry_at'] = due
         save(state_path, state)
         (root / 'RESULT.md').write_text(f'{key}：未完了（{run["phase"]}）\n\n理由：{error}\n作業場所：{scratch}\n適用結果を照合してから再開する。\n')
         raise
@@ -709,7 +715,7 @@ def preflight(root, config, date):
             raise RuntimeError('予定のworktreeが別用途またはdirty')
         command(['git', 'ls-remote', '--exit-code', 'origin', 'refs/heads/main'], repo)
         slots[key] = count
-    for name in ('claude', 'codex', 'node', 'delegate'):
+    for name in ('codex', 'node', 'delegate'):
         if not Path(config[name]).is_file():
             raise RuntimeError(f'既存{name}の実行パスがない')
     for tool in ('git', 'gh', 'bun', 'bunx', 'corepack'):

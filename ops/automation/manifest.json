@@ -2,7 +2,7 @@
   "version": 1,
   "timezone": "Asia/Tokyo",
   "handover": "docs/automation-handoff.md",
-  "observedAt": "2026-12-04",
+  "observedAt": "2026-12-11",
   "observedBy": "Codex（T3登録・Macのlaunchd・実行状態を確認）",
   "runnerKinds": {
     "launchd": "macOS の LaunchAgent（~/Library/LaunchAgents/<label>.plist）。",
@@ -17,14 +17,14 @@
     "codexAutomations": "~/.codex/automations/*/automation.toml に tokyo-date-spots・odekake を含むものなし（2026-11-24 確認）。",
     "crontab": "該当なし（2026-11-24 確認）。",
     "launchd": "旧 com.sakimyto.tokyo-date-spots-weekly は未登録（2026-12-04確認）。",
-    "t3Code": "金曜09:05 JSTの登録は有効。次回12/11 09:05 JST。"
+    "t3Code": "金曜09:05 JSTの登録は有効。次回定期12/18 09:05 JST。"
   },
   "jobs": [
     {
       "id": "odekake-weekly",
-      "purpose": "東京おでかけ先一覧（spots.json）を週1回更新し、Pages と sakimyto.com の /lab/odekake へ公開する。Claude が収集し、機械検査で有効追加30件以上を確かめ、Codex が実装・別セッションで確認・通常公開する。",
+      "purpose": "東京おでかけ先一覧（spots.json）を週1回更新し、Pages と sakimyto.com の /lab/odekake へ公開する。Codex が収集し、機械検査で有効追加30件以上を確かめ、別セッションで実装・独立確認・通常公開する。",
       "kind": "script",
-      "kindNote": "外側は決まった手順の Python（weekly.py）。工程の中で claude --print と Codex（共有 runner の curumi-codex-delegate）を呼ぶ。",
+      "kindNote": "外側は決まった手順の Python（weekly.py）。収集は読み取り専用の codex exec、後続は既存の curumi-codex-delegate を呼ぶ。",
       "schedule": {
         "kind": "weekly",
         "weekday": "FR",
@@ -45,12 +45,12 @@
         "current": "t3-code",
         "registration": "sakimytocom / 東京おでかけ｜週次更新（金09:05） / Codex",
         "desiredStatus": "active",
-        "observedStatus": "金曜09:05 JSTのT3登録はsakimytocomのCodex。正常確認時のみsettle。12/04分を12/05 15:05 JSTに同プロジェクトで単発再開する。旧launchdは停止。",
-        "lastRunEvidence": "12/04は収集で停止。直後の同一モデル確認が週次利用枠429。収集スクラッチは空、両worktreeはcleanでorigin/mainと一致、週次branchの送信なし。公開未実施。"
+        "observedStatus": "金曜09:05 JSTのT3登録はsakimytocomのCodex。正常確認時のみsettle。12/11分を12/12 15:05 JSTに同じスレッドで単発再開する。旧launchdは停止。",
+        "lastRunEvidence": "12/11は切替前のClaude週次利用枠429で収集停止。収集スクラッチは空、両worktreeはcleanでorigin/mainと一致、週次branchの送信なし。公開未実施。"
       },
       "inputs": [
         "origin/main の spots.json（採用済みデータ）",
-        "当週の公式情報（Claude の WebSearch・WebFetch）",
+        "当週の公式情報（CodexのネイティブライブWeb検索）",
         "~/.codex/automation-state/tokyo-date-spots-weekly/config.json（CLI の場所と repo の場所。秘密情報は持たない）",
         "sakimyto/sakimytocom の checkout（サイト側の当週 worktree の作成元）"
       ],
@@ -68,7 +68,7 @@
         "~/_pjsc/_wt/tokyo-date-spots-weekly-YYYYMMDD/ と ~/_pjsc/_wt/sakimytocom-odekake-weekly-YYYYMMDD/"
       ],
       "dedup": "JST日付ごとのstateとflockで二重実行を防ぐ。公開済み・変更なしは再実行せず、片付けが残った場合だけ片付けを再試行する。非0、lock競合、STOP、未確定はsettleしない。",
-      "stopConditions": "STOP、未確定週、lock競合、対象外時刻、入力不正・モデル不一致・有効追加30件未満、CLIの失敗・timeout、独立確認の不承認、公開照合や片付けの失敗。収集の週次利用枠エラーだけは保護付き単発再開が可能。",
+      "stopConditions": "STOP、未確定週、lock競合、対象外時刻、入力不正・モデル不一致・有効追加30件未満、CLIの失敗・timeout、独立確認の不承認、公開照合や片付けの失敗。切替前に予約済みの429だけ単発再開可。CodexのCLI異常で自動再予約しない。",
       "stopMethod": "T3の定期登録を無効化する。工程停止はSTOPを置き、実行中のCLIの終了を待つ。旧launchdは再登録しない。",
       "humanDecisions": [
         "11/20 の回は 2026-11-24 に本人が見送りを決め（Orca item 36）、同日 08:41 JST に state.json の行を abandoned へ移した。未確定の行は0件。docs/automation-handoff.md の「11/20 の回の扱い」。",
@@ -87,7 +87,7 @@
         "status": "active",
         "order": "旧launchdは停止。同じ実行コピー・状態・lockをT3から使う。",
         "blockers": [
-          "12/04は収集利用枠で停止。単発再開の結果は未確認。現行の配置状態はMacとT3の読戻しで判断する。"
+          "12/11は切替前の収集利用枠で停止。Codexでの単発再開の結果は未確認。現行の配置状態はMacとT3の読戻しで判断する。"
         ]
       }
     }

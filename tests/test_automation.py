@@ -181,24 +181,6 @@ class AutomationTests(unittest.TestCase):
                     weekly.retry_cleanup(self.root, self.config, DATE)
                 finish.assert_not_called()
 
-    def test_claude_quota_retains_only_safe_fields(self):
-        now = dt.datetime(2026, 12, 4, 9, 5, tzinfo=weekly.JST)
-        result = dict(is_error=True, api_error_status=429, api_error_type='rate_limit_error',
-                      api_error='usage_limit_reached', result='weekly limit · resets Dec 5 at 3pm (Asia/Tokyo) · secret raw text')
-        for returncode in (0, 1):
-            with (patch.object(weekly, 'command', side_effect=weekly.CommandFailed(returncode, json.dumps(result)))
-                  if returncode else patch.object(weekly, 'command', return_value=json.dumps(result))):
-                with self.assertRaises(weekly.CollectionQuota) as err:
-                    weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test')
-                self.assertEqual(weekly.quota_retry_at(err.exception.detail, now, now.date()),
-                                 '2026-12-05T15:05:00+09:00')
-                self.assertNotIn('secret', str(err.exception))
-        for text in ('resets Dec 11 at 9am (Asia/Tokyo)', 'resets Dec 5 at 3pm (America/Los_Angeles)',
-                     'resets Dec 3 at 3pm (Asia/Tokyo)', 'resets Dec 5 at 15pm (Asia/Tokyo)'):
-            self.assertIsNone(weekly.quota_retry_at(text, now, now.date()))
-        self.assertFalse(weekly.claude_quota(dict(result, api_error='some_other_429')))
-        self.assertFalse(weekly.claude_quota(['not', 'a', 'dict']))
-
     def test_one_quota_retry_only_for_a_due_unapplied_collection(self):
         key = '2026-12-04'
         date = dt.date.fromisoformat(key)
@@ -216,11 +198,19 @@ class AutomationTests(unittest.TestCase):
                 weekly.tick(self.root, self.config, date, retry_collection=True, now=now)
             collect.assert_not_called()
         weekly.save(state, {'runs': {key: blocked}})
+        scratch = Path(self.config['scratch_root']) / 'date-spots-weekly-20261204'
+        scratch.mkdir(parents=True)
+        (scratch / 'receipt.json').touch()
+        with patch.object(weekly, 'collect') as collect, self.assertRaisesRegex(RuntimeError, '収集再開'):
+            weekly.tick(self.root, self.config, date, retry_collection=True, now=due)
+        collect.assert_not_called()
+        self.assertEqual(json.loads(state.read_text())['runs'][key], blocked)
+        (scratch / 'receipt.json').unlink()
         self.assertEqual(weekly.thread_outcome(self.root, date, 'failed', now=due)['thread_action'], 'retry-collection')
         self.assertEqual(weekly.thread_outcome(self.root, date, 'failed', now=weekly.retry_deadline(date))['thread_action'], 'keep-open')
         with (patch.object(weekly, 'validate_retry_base') as base,
-              patch.object(weekly, 'collect', side_effect=weekly.CollectionQuota('resets Dec 6 at 3pm (Asia/Tokyo)')) as collect):
-            with self.assertRaises(weekly.CollectionQuota):
+              patch.object(weekly, 'collect', side_effect=RuntimeError('Codex利用枠')) as collect):
+            with self.assertRaisesRegex(RuntimeError, 'Codex利用枠'):
                 weekly.tick(self.root, self.config, date, retry_collection=True, now=due)
             base.assert_called_once()
             collect.assert_called_once()
@@ -275,42 +265,78 @@ class AutomationTests(unittest.TestCase):
                 weekly.tick(self.root, self.config, DATE, resume=True)
             codex.assert_not_called()
 
-    def test_model_mismatch_is_not_zero_candidates(self):
-        output = json.dumps({'modelUsage': {'wrong-model': {}}, 'structured_output': self.valid_packet()})
-        with patch.object(weekly, 'command', return_value=output):
-            with self.assertRaisesRegex(RuntimeError, '実モデル'):
-                weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test')
-        self.assertFalse((self.root / 'collect/COLLECTED.json').exists())
+    def exec_events(self, terminal='turn.completed', tokens=125, searched=True):
+        return '\n'.join(map(json.dumps, [
+            {'type': 'thread.started', 'thread_id': 'b0007d81-d235-4bd1-acd9-a500f52e4590'},
+            {'type': 'turn.started'},
+            *([{'type': 'item.completed', 'item': {'type': 'web_search'}}] if searched else []),
+            {'type': terminal, 'usage': {'output_tokens': tokens}},
+        ]))
 
-    def test_mixed_model_usage_and_wrong_primary(self):
+    def test_codex_collection_keeps_read_only_and_binds_success_to_source(self):
+        def fake(args, cwd, text, **kwargs):
+            self.assertEqual(args[0], 'fake-codex')
+            self.assertIn('read-only', args)
+            self.assertIn('web_search="live"', args)
+            self.assertIn('--ignore-user-config', args)
+            self.assertIn('shell_tool', args)
+            self.assertIn('unified_exec', args)
+            self.assertIn('gpt-6.2-sol', args)
+            self.assertNotEqual(cwd, ROOT)
+            self.assertIn('"spots":', text)
+            self.assertNotIn('OP_SERVICE_ACCOUNT_TOKEN', kwargs['env'])
+            response = Path(args[args.index('--output-last-message') + 1])
+            response.write_text(json.dumps(self.valid_packet()))
+            return self.exec_events()
+
+        with patch.dict(os.environ, {'OP_SERVICE_ACCOUNT_TOKEN': 'fixture'}), patch.object(weekly, 'command', side_effect=fake):
+            self.assertEqual(weekly.collect({'codex': 'fake-codex'}, ROOT, self.root, 'test'), self.valid_packet())
+        folder = self.root / 'collect'
+        audit = json.loads((folder / 'MODEL-AUDIT.json').read_text())
+        self.assertEqual((audit['requested_model'], audit['output_tokens']), ('gpt-6.2-sol', 125))
+        weekly.validate_collection(self.root, 'test-head')
+        for invalid_head in ('wrong-head', 'test-head'):
+            if invalid_head == 'test-head':
+                (folder / 'REMOVE.json').write_text('[{}]')
+            with self.assertRaisesRegex(RuntimeError, '収集証跡'):
+                weekly.validate_collection(self.root, invalid_head)
+
+    def test_legacy_collection_audit_can_be_read_without_a_claude_cli(self):
         usage = json.loads((ROOT / 'tests/fixtures/claude-collect-model-usage.json').read_text())
-        # Keep the captured legacy fixture; remap its shape for the current model contract.
-        usage['claude-opus-5-5'] = {**usage.pop('claude-fable-5-2'), 'canonicalModel': 'claude-opus-5-5'}
-        usage = {'claude-opus-5-5': usage.pop('claude-opus-5-5'), **usage}
-        result = {'is_error': False, 'modelUsage': usage, 'structured_output': self.valid_packet()}
-        with patch.object(weekly, 'command', return_value=json.dumps(result)) as command:
-            self.assertEqual(weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test'), self.valid_packet())
-            self.assertEqual(command.call_args.args[0][2:4], ['--model', 'claude-opus-5-5'])
-        self.assertEqual((self.root / 'collect/MODEL.txt').read_text(), 'claude-opus-5-5\n')
-        audit = json.loads((self.root / 'collect/MODEL-AUDIT.json').read_text())
-        self.assertEqual(audit['canonical_model'], 'claude-opus-5-5')
-        self.assertGreater(audit['output_tokens'], 0)
-        self.assertNotIn('modelUsage', audit)
-        weekly.validate_collection(self.root, weekly.head(ROOT))
-        (self.root / 'collect/REMOVE.json').write_text('[{}]')
+        primary = next(iter(usage))
+        folder = self.root / 'collect'
+        folder.mkdir()
+        for name, value in (('COLLECTED.json', '[]'), ('REMOVE.json', '[]'),
+                            ('NOTES.md', ''), ('MODEL.txt', weekly.LEGACY_COLLECT_MODEL)):
+            (folder / name).write_text(value)
+        audit = dict(version=1, source_head='test-head', first_model=weekly.LEGACY_COLLECT_MODEL,
+                     canonical_model=weekly.LEGACY_COLLECT_MODEL, output_tokens=usage[primary]['outputTokens'],
+                     input_hashes=weekly.collection_hashes(folder))
+        weekly.save(folder / 'MODEL-AUDIT.json', audit)
+        weekly.validate_collection(self.root, 'test-head')
+        weekly.save(folder / 'MODEL-AUDIT.json', {**audit, 'canonical_model': 'wrong-model'})
         with self.assertRaisesRegex(RuntimeError, '収集証跡'):
-            weekly.validate_collection(self.root, weekly.head(ROOT))
-        for models, extra in [
-            ({'claude-haiku-5-5': usage['claude-haiku-5-5']}, {}),
-            (dict(reversed(list(usage.items()))), {}),
-            (usage, {'model': 'claude-haiku-5-5'}),
-            ({'claude-opus-5-5': {**usage['claude-opus-5-5'], 'outputTokens': 0}}, {}),
-        ]:
-            with self.subTest(models=list(models), extra=extra):
-                output = {**result, 'modelUsage': models, **extra}
-                with patch.object(weekly, 'command', return_value=json.dumps(output)):
-                    with self.assertRaisesRegex(RuntimeError, '実モデル'):
-                        weekly.collect({'claude': 'fake'}, ROOT, self.root, 'test')
+            weekly.validate_collection(self.root, 'test-head')
+
+    def test_codex_failed_incomplete_or_unauthorized_turn_is_not_zero_candidates(self):
+        for event, schema, response in (
+            (self.exec_events(terminal='turn.failed'), True, True),
+            (self.exec_events(tokens=0), True, True),
+            (self.exec_events(searched=False), True, True),
+            (self.exec_events() + '\n{}', True, True),
+            (self.exec_events() + '\n' + json.dumps({'type':'item.completed', 'item':{'type':'command_execution'}}), True, True),
+            (self.exec_events(), False, True),
+            (self.exec_events(), True, False),
+        ):
+            def fake(args, *unused, **kwargs):
+                if response:
+                    Path(args[args.index('--output-last-message') + 1]).write_text(
+                        json.dumps({'additions': [], 'removals': [], 'notes': ''} if schema else {}))
+                return event
+            with self.subTest(event=event, schema=schema, response=response):
+                with patch.object(weekly, 'command', side_effect=fake), self.assertRaises(RuntimeError):
+                    weekly.collect({'codex': 'fake-codex'}, ROOT, self.root, 'test')
+                self.assertFalse((self.root / 'collect').exists())
 
     def test_capacity_stops_before_collection(self):
         self.site.side_effect = RuntimeError('追加worktree上限')
@@ -531,7 +557,7 @@ class AutomationTests(unittest.TestCase):
     def test_install_preserves_valid_config_without_default_clis(self):
         binary = self.root / 'existing-cli'
         binary.write_text('#!/bin/sh\nexit 0\n')
-        existing = {key: str(binary) for key in ['claude', 'codex', 'node', 'delegate']}
+        existing = {key: str(binary) for key in ['codex', 'node', 'delegate']}
         existing['scratch_root'] = str(self.root / 'custom-scratch')
         weekly.save(self.root / 'config.json', existing)
         with (patch.object(install, 'TARGET', self.root), patch.object(install.Path, 'home', return_value=self.root),
