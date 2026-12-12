@@ -3,6 +3,35 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {bounds, phase, select} = require('./oracle');
 
+test('都県の略称と地名を使ったエリアも都県で絞り込める', () => {
+  const {html, prefecture} = require('./oracle');
+  const code = html.slice(html.indexOf('var PREFS='), html.indexOf('function esc('));
+  for (const [area, expected] of [['千葉・舞浜','千葉県'], ['神奈川・青葉台','神奈川県'],
+    ['茨城・守谷','茨城県'], ['東京・初台','東京都'], ['千葉県 野田市','千葉県']]) {
+    assert.equal(runInNewContext(code + 'pref(area)', {area}), expected);
+    assert.equal(prefecture(area), expected);
+  }
+});
+
+test('指定上映日・公演日に限り開催中にする', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const code = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  for (const [title, gap, active] of [
+    ['京橋映画小劇場', '2026-12-11', '2026-12-13'],
+    ['サイレントシネマ・デイズ', '2027-01-18', '2027-01-19'],
+    ['新国立劇場 オペラ『フィガロの結婚』', '2026-12-11', '2026-12-12'],
+    ['新国立劇場 オペラ『トスカ』', '2027-02-01', '2027-02-02'],
+    ['芸劇ブランチコンサート', '2026-12-11', '2027-01-13'],
+  ]) {
+    const row = schedules.find(s => s.source.name.startsWith(title))?.source;
+    assert.ok(row, title);
+    for (const [day, expected] of [[gap,false], [active,true]]) {
+      assert.equal(runInNewContext(code + 'isNow(D[0],new Date(day+"T12:00:00"))', {D:[{...row}],day}), expected, title+day);
+    }
+  }
+});
+
 test('会期の代表・境界・不正形式と年越し', () => {
   for (const text of ['', '未定', '11月13日〜14日', '2026年11月13日公開', '2026年11月13日開業']) {
     assert.equal(bounds(text), null, text);

@@ -119,6 +119,8 @@ function phase(row, date) {
 }
 
 function prefecture(area) {
+  const short = /^(神奈川|埼玉|千葉|栃木|群馬|茨城|山梨|静岡|長野)・/.exec(area);
+  if (short) return short[1] + '県';
   const match = /^(神奈川県|埼玉県|千葉県|栃木県|群馬県|茨城県|山梨県|静岡県|長野県)/.exec(area);
   return match ? match[0] : '東京都';
 }

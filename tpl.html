@@ -94,7 +94,7 @@ function saveFav(){try{localStorage.setItem(FKEY,JSON.stringify(favs));}catch(e)
 function favKey(d){return d.genre+"|"+d.name;}
 var GENRES=["話題","すべて"].concat(Array.from(new Set(D.map(function(d){return d.genre;}))).filter(function(g){return g!=="話題";}));
 var PREFS=["神奈川県","埼玉県","千葉県","栃木県","群馬県","茨城県","山梨県","静岡県","長野県"];
-function pref(a){for(var i=0;i<PREFS.length;i++){if(a.indexOf(PREFS[i])===0)return PREFS[i];}return "東京都";}
+function pref(a){for(var i=0;i<PREFS.length;i++){if(a.startsWith(PREFS[i])||a.startsWith(PREFS[i].slice(0,-1)+'・'))return PREFS[i];}return "東京都";}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 // 会期は区間ごとに保持し、休催日は次の区間の開催前とする。
 function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
