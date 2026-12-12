@@ -58,6 +58,23 @@ def candidate(index=0):
 
 
 class CollectionTests(unittest.TestCase):
+    def test_dated_range_with_same_day_hours(self):
+        period = '2026年11月25日〜12月6日 18:00〜20:30'
+        row = dict(candidate(), period=period)
+        removal = dict(row, reason='会期終了')
+        end = dt.date(2026, 12, 6)
+        for delta, expected in ((-1, []), (0, []), (1, [removal])):
+            day = end + dt.timedelta(days=delta)
+            self.assertEqual(collection.validate([], [removal], [row], day)['removals'], expected)
+        self.assertEqual(collection.period_end('2026年12月30日〜1月2日 9:30～10:00'), dt.date(2027, 1, 2))
+        for hours in ('23:00〜1:00', '9:00〜09:00', '18:00〜24:00', '18:60〜20:30',
+                      '18:00〜20:30、12月20日', '18:00〜20:30予定', '18:00'):
+            with self.subTest(hours=hours):
+                self.assertIsNone(collection.period_end('2026年11月25日〜12月6日 ' + hours))
+        self.assertIsNone(collection.period_end(period, '12月13日にも開催'))
+        self.assertIsNone(collection.period_end(period, '12月13日 特別枠'))
+        self.assertIsNone(collection.period_end('2026年12月6日 18:00〜20:30'))
+
     def test_period_intervals_against_explicit_calendar(self):
         market = '2026年12月19日〜21日、12月23日〜25日'
         sunrise = '2027年1月1日(金・祝) 5:30〜7:30'
