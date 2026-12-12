@@ -212,6 +212,8 @@ class AutomationTests(unittest.TestCase):
               patch.object(weekly, 'collect', side_effect=RuntimeError('Codex利用枠')) as collect):
             with self.assertRaisesRegex(RuntimeError, 'Codex利用枠'):
                 weekly.tick(self.root, self.config, date, retry_collection=True, now=due)
+            self.prepare.assert_called_once_with(self.config, date, retry_collection=True)
+            self.site.assert_called_once_with(self.config, date, retry_collection=True)
             base.assert_called_once()
             collect.assert_called_once()
         self.assertEqual(weekly.thread_outcome(self.root, date, 'failed')['thread_action'], 'keep-open')
@@ -231,9 +233,17 @@ class AutomationTests(unittest.TestCase):
         git(primary, 'remote', 'add', 'origin', str(origin))
         git(primary, 'push', 'origin', 'main')
         git(primary, 'worktree', 'add', '-b', 'weekly-test', str(worktree), 'HEAD')
+        initial = weekly.head(worktree)
+        git(primary, 'worktree', 'remove', str(worktree))
         git(primary, 'commit', '--allow-empty', '-m', 'remote moved')
         git(primary, 'push', 'origin', 'main')
         config = {'repo': str(primary), 'site_repo': str(primary)}
+        with patch.object(weekly, 'checkout_target', return_value=(worktree, 'weekly-test')):
+            with self.assertRaises(RuntimeError):
+                weekly.prepare_checkout(primary, DATE)
+            self.assertFalse(worktree.exists())
+            self.assertEqual(weekly.prepare_checkout(primary, DATE, retry_collection=True), worktree)
+            self.assertEqual(weekly.head(worktree), initial)
         weekly.validate_retry_base(config, worktree, worktree)
         self.assertEqual(weekly.head(worktree), weekly.head(primary))
 
@@ -250,6 +260,16 @@ class AutomationTests(unittest.TestCase):
         with self.assertRaises(weekly.CommandFailed):
             weekly.validate_retry_base(config, worktree, worktree)
         self.assertEqual(weekly.head(worktree), local)
+        git(primary, 'worktree', 'remove', str(worktree))
+        for relation in ('ahead', 'diverged'):
+            with self.subTest(relation=relation), patch.object(weekly, 'checkout_target', return_value=(worktree, 'weekly-test')):
+                if relation == 'diverged':
+                    git(primary, 'commit', '--allow-empty', '-m', 'remote moved again')
+                    git(primary, 'push', 'origin', 'main')
+                with self.assertRaisesRegex(RuntimeError, '独自commit'):
+                    weekly.prepare_checkout(primary, DATE, retry_collection=True)
+                self.assertFalse(worktree.exists())
+                self.assertEqual(git(primary, 'rev-parse', 'weekly-test'), local)
 
     def test_short_input_and_auth_failure_stop_before_implementation(self):
         packet = self.valid_packet()
