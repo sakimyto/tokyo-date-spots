@@ -603,7 +603,11 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
     if unsettled and (not resume or set(unsettled) != {key}):
         raise RuntimeError('未完了の週がある。receipt照合後に--resumeで再開する')
     scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
-    if retry_collection and scratch.exists() and any(scratch.iterdir()):
+    # 片方だけ復元した状態からの手動再開でも、収集前の照合を省かない。
+    recheck_base = retry_collection or (
+        resume and previous.get('auto_retried') and previous.get('phase') == 'prepare'
+        and 'collection' not in previous)
+    if recheck_base and scratch.exists() and any(scratch.iterdir()):
         raise RuntimeError('収集再開のスクラッチに既存の証跡がある。再照合が必要')
     scratch.mkdir(parents=True, exist_ok=True)
     run = previous or {'status': 'pending', 'phase': 'prepare', 'attempts': 0}
@@ -624,7 +628,7 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
         phase('prepare')
         worktree = prepare_worktree(config, date, retry_collection=retry_collection)
         site_worktree = prepare_site_worktree(config, date, retry_collection=retry_collection)
-        if retry_collection:
+        if recheck_base:
             validate_retry_base(config, worktree, site_worktree)
         values = {'date': key, 'worktree': worktree, 'scratch': scratch,
                   'attempt': run['attempts'], 'site_worktree': site_worktree}

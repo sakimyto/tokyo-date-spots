@@ -218,6 +218,25 @@ class AutomationTests(unittest.TestCase):
             collect.assert_called_once()
         self.assertEqual(weekly.thread_outcome(self.root, date, 'failed')['thread_action'], 'keep-open')
 
+    def test_resume_after_partial_retry_preparation_rechecks_both_bases(self):
+        run = dict(status='needs-reconciliation', phase='prepare', attempts=2, auto_retried=True)
+        weekly.save(self.root / 'state.json', {'runs': {str(DATE): run}})
+        scratch = Path(self.config['scratch_root']) / f'date-spots-weekly-{DATE:%Y%m%d}'
+        scratch.mkdir(parents=True)
+        receipt = scratch / 'receipt.json'
+        receipt.touch()
+        with self.assertRaisesRegex(RuntimeError, 'スクラッチ'):
+            weekly.tick(self.root, self.config, DATE, resume=True)
+        self.assertEqual(weekly.read_state(self.root)['runs'][str(DATE)], run)
+        receipt.unlink()
+        with (patch.object(weekly, 'validate_retry_base', side_effect=RuntimeError('送信済み')) as base,
+              patch.object(weekly, 'collect') as collect, self.assertRaisesRegex(RuntimeError, '送信済み')):
+            weekly.tick(self.root, self.config, DATE, resume=True)
+        self.prepare.assert_called_once_with(self.config, DATE, retry_collection=False)
+        self.site.assert_called_once_with(self.config, DATE, retry_collection=False)
+        base.assert_called_once_with(self.config, ROOT, ROOT)
+        collect.assert_not_called()
+
     def test_retry_fast_forwards_only_clean_unsent_worktrees(self):
         self.head_patch.stop()
         self.clean_patch.stop()
@@ -239,7 +258,7 @@ class AutomationTests(unittest.TestCase):
         git(primary, 'push', 'origin', 'main')
         config = {'repo': str(primary), 'site_repo': str(primary)}
         with patch.object(weekly, 'checkout_target', return_value=(worktree, 'weekly-test')):
-            with self.assertRaises(RuntimeError):
+            with self.assertRaisesRegex(RuntimeError, 'origin/mainと不一致'):
                 weekly.prepare_checkout(primary, DATE)
             self.assertFalse(worktree.exists())
             self.assertEqual(weekly.prepare_checkout(primary, DATE, retry_collection=True), worktree)
