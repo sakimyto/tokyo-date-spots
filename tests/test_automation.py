@@ -320,7 +320,7 @@ class AutomationTests(unittest.TestCase):
             self.assertIn('--ignore-user-config', args)
             self.assertIn('shell_tool', args)
             self.assertIn('unified_exec', args)
-            self.assertIn('gpt-6.2-sol', args)
+            self.assertIn('gpt-6.3-astra', args)
             self.assertNotEqual(cwd, ROOT)
             self.assertIn('"spots":', text)
             self.assertNotIn('OP_SERVICE_ACCOUNT_TOKEN', kwargs['env'])
@@ -332,7 +332,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(weekly.collect({'codex': 'fake-codex'}, ROOT, self.root, 'test'), self.valid_packet())
         folder = self.root / 'collect'
         audit = json.loads((folder / 'MODEL-AUDIT.json').read_text())
-        self.assertEqual((audit['requested_model'], audit['output_tokens']), ('gpt-6.2-sol', 125))
+        self.assertEqual((audit['requested_model'], audit['output_tokens']), ('gpt-6.3-astra', 125))
         weekly.validate_collection(self.root, 'test-head')
         for invalid_head in ('wrong-head', 'test-head'):
             if invalid_head == 'test-head':

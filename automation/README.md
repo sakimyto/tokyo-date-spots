@@ -15,7 +15,7 @@ launchctl print "gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly"
 
 最後のコマンドは旧ジョブが見つからないことを確認する。T3で有効・金曜09:05 JST・[実行指示](../ops/automation/odekake-weekly.prompt.md)・次回時刻を読み戻す。`--runtime-only` は実行コピーのみを更新し、LaunchAgentは作成しない。旧配備用の `--load` をT3の再配置には使わない。
 
-収集はCodex CLIに `gpt-6.2-sol` / high を明示し、read-only・ネイティブのライブWeb検索で構造化データを取得する。既存の公開データだけを入力し、シェル・ユーザー設定由来のMCP・プラグイン・追加AIは使わない。CLIが正常終了し、ライブ検索の完了イベントと正の出力トークンを記録し、必須のschema応答を返した場合だけ収集成立とする。候補0件・除外0件はRESULT.mdに「変更なし」とだけ書く。新規の有効候補30件未満は適用・pushしない。
+収集はCodex CLIに `gpt-6.3-astra` / high を明示し、read-only・ネイティブのライブWeb検索で構造化データを取得する。既存の公開データだけを入力し、シェル・ユーザー設定由来のMCP・プラグイン・追加AIは使わない。CLIが正常終了し、ライブ検索の完了イベントと正の出力トークンを記録し、必須のschema応答を返した場合だけ収集成立とする。候補0件・除外0件はRESULT.mdに「変更なし」とだけ書く。新規の有効候補30件未満は適用・pushしない。
 
 Codexの実装・確認・公開は別セッションで順に行い、追加AI起動は禁止する。モデル・reasoningは既存の選択を使う。実装・公開はworktree操作・通常GitHub公開・既存hook・配備確認を要するためCLIの`danger-full-access`を使い、確認は`read-only`にする。`dangerously-bypass-*`やhook回避は使わない。理由は本人が依頼したローカルMacでの週次公開、範囲はこの2repositoryの週次更新、期限は定期処理の停止まで、承認者はsakimyto、承認日は2026-11-13。これは新しいログイン・権限・課金・秘密・外部通知の承認ではない。
 

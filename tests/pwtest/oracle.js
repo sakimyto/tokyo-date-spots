@@ -91,7 +91,7 @@ function phase(row, date) {
     : intervals(row.period, row.period_note);
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
-  if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
+  if (ranges.some(([s,e])=>s<=now&&now<=e)) return scoped || confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
   const end = Math.max(...ranges.map(r=>r[1]));
   if (now <= end) return 'soon';
   if (scoped) return 'ended';
@@ -119,6 +119,8 @@ function phase(row, date) {
 }
 
 function prefecture(area) {
+  const short = /^(神奈川|埼玉|千葉|栃木|群馬|茨城|山梨|静岡|長野)・/.exec(area);
+  if (short) return short[1] + '県';
   const match = /^(神奈川県|埼玉県|千葉県|栃木県|群馬県|茨城県|山梨県|静岡県|長野県)/.exec(area);
   return match ? match[0] : '東京都';
 }

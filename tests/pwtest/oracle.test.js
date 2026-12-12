@@ -3,6 +3,58 @@ const {test} = require('node:test');
 const assert = require('node:assert/strict');
 const {bounds, phase, select} = require('./oracle');
 
+test('都県の略称と地名を使ったエリアも都県で絞り込める', () => {
+  const {html, prefecture} = require('./oracle');
+  const code = html.slice(html.indexOf('var PREFS='), html.indexOf('function esc('));
+  for (const [area, expected] of [['千葉・舞浜','千葉県'], ['神奈川・青葉台','神奈川県'],
+    ['茨城・守谷','茨城県'], ['東京・初台','東京都'], ['千葉県 野田市','千葉県']]) {
+    assert.equal(runInNewContext(code + 'pref(area)', {area}), expected);
+    assert.equal(prefecture(area), expected);
+  }
+});
+
+test('休館・休演・部分営業を含む日程と最終翌日の終了を全日照合する', () => {
+  const {html} = require('./oracle');
+  const source = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  for (const [title, start, end, closed] of [
+    ['カルト・ブランシュ 2026', '2026-12-01', '2026-12-27', ['2026-12-07','2026-12-14','2026-12-21']],
+    ['ミュージカル『FOUR MINUTES', '2026-12-07', '2026-12-27', ['2026-12-10','2026-12-16','2026-12-21']],
+    ['東京ディズニーシーのお正月2027', '2027-01-01', '2027-01-11', []],
+    ['冬のランチ＆ディナービュッフェ', '2026-12-11', '2027-03-11', ['2027-01-18']],
+  ]) {
+    const row = schedules.find(s => s.source.name.startsWith(title))?.source;
+    assert.ok(row, title);
+    const check = runInNewContext(source + 'day => [isNow(D[0], day),isEnded(D[0],day),isEnded(D[1],day)]',
+      {D: [{...row}, {...row,period_note:row.period_note + '。追加公演あり'}]});
+    const d = new Date(start + 'T12:00:00');
+    for (; d <= new Date(end + 'T12:00:00'); d.setDate(d.getDate()+1)) {
+      const iso = [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+      assert.deepEqual([...check(d)], [!closed.includes(iso),false,false], title+iso);
+    }
+    assert.deepEqual([...check(d)], [false,true,false], title);
+  }
+});
+
+test('指定上映日・公演日に限り開催中にする', () => {
+  const {html} = require('./oracle');
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const code = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  for (const [title, gap, active] of [
+    ['京橋映画小劇場', '2026-12-11', '2026-12-13'],
+    ['サイレントシネマ・デイズ', '2027-01-18', '2027-01-19'],
+    ['新国立劇場 オペラ『フィガロの結婚』', '2026-12-11', '2026-12-12'],
+    ['新国立劇場 オペラ『トスカ』', '2027-02-01', '2027-02-02'],
+    ['芸劇ブランチコンサート', '2026-12-11', '2027-01-13'],
+  ]) {
+    const row = schedules.find(s => s.source.name.startsWith(title))?.source;
+    assert.ok(row, title);
+    for (const [day, expected] of [[gap,false], [active,true]]) {
+      assert.equal(runInNewContext(code + 'isNow(D[0],new Date(day+"T12:00:00"))', {D:[{...row}],day}), expected, title+day);
+    }
+  }
+});
+
 test('会期の代表・境界・不正形式と年越し', () => {
   for (const text of ['', '未定', '11月13日〜14日', '2026年11月13日公開', '2026年11月13日開業']) {
     assert.equal(bounds(text), null, text);
@@ -228,4 +280,21 @@ test('東京一覧のバレエは掲載URLが変われば終了を保留する',
   const mutant = calendar.replace("'venue','url','period'", "'venue','period'");
   assert.notEqual(mutant, calendar);
   assert.equal(check(mutant), 'true,true', '掲載URLを照合しない変種を検出する');
+});
+
+test('カードは掲載会場の延長期限と元の会期を併記し、照合が古ければ延長しない', () => {
+  const {html} = require('./oracle');
+  const code = html.slice(html.indexOf('function favKey('),html.indexOf('var st=')) +
+    html.slice(html.indexOf('function mapUrl('),html.indexOf('var cur='));
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const row = schedules.find(s => s.source.name.startsWith('パセラリゾーツ×')).source;
+  const render = runInNewContext(code + 'date => D.map(d=>card(d,date))',
+    {D:[{...row},{...row,venue:'モンハン酒場'}], favs:{}});
+  for (const day of ['2026-12-11','2027-01-31','2027-02-01']) {
+    const [actual, stale] = render(new Date(day+'T12:00:00'));
+    assert.ok(actual.includes(row.period));
+    assert.match(actual, /掲載会場は2027年1月31日まで延長/);
+    assert.ok(actual.includes(day==='2027-02-01'?'class="end"':'class="now"'));
+    assert.doesNotMatch(stale, /まで延長/);
+  }
 });

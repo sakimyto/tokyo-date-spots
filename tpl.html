@@ -94,7 +94,7 @@ function saveFav(){try{localStorage.setItem(FKEY,JSON.stringify(favs));}catch(e)
 function favKey(d){return d.genre+"|"+d.name;}
 var GENRES=["話題","すべて"].concat(Array.from(new Set(D.map(function(d){return d.genre;}))).filter(function(g){return g!=="話題";}));
 var PREFS=["神奈川県","埼玉県","千葉県","栃木県","群馬県","茨城県","山梨県","静岡県","長野県"];
-function pref(a){for(var i=0;i<PREFS.length;i++){if(a.indexOf(PREFS[i])===0)return PREFS[i];}return "東京都";}
+function pref(a){for(var i=0;i<PREFS.length;i++){if(a.startsWith(PREFS[i])||a.startsWith(PREFS[i].slice(0,-1)+'・'))return PREFS[i];}return "東京都";}
 function esc(s){return String(s==null?"":s).replace(/[&<>"']/g,function(c){return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c];});}
 // 会期は区間ごとに保持し、休催日は次の区間の開催前とする。
 function ranges(p,n){var out=[],year=null,parts=(p||'').split('、');
@@ -130,7 +130,13 @@ function listedVenueRanges(d){
 D.forEach(function(d){
   d._rs=ranges(d.period,d.period_note);
   var verified=listedVenueRanges(d);
-  if(verified){d._rs=verified;d._venueVerified=true;}
+  if(verified){
+    if(verified.length===1&&d._rs&&d._rs.length===1&&+verified[0][0]===+d._rs[0][0]&&verified[0][1]>d._rs[0][1]){
+      var end=verified[0][1];
+      d._extension='（掲載会場は'+end.getFullYear()+'年'+(end.getMonth()+1)+'月'+end.getDate()+'日まで延長）';
+    }
+    d._rs=verified;d._venueVerified=true;
+  }
   if(verified===null)d._venueStale=true;
   d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];
 });
@@ -160,7 +166,7 @@ function tokyoToday(){
   return new Date(parts.year,parts.month-1,parts.day,12);
 }
 function inPeriod(d,t){return !!(d._rs&&d._rs.some(function(r){return r[0]<=t&&t<=r[1];}));}
-function isNow(d,t){t=t||tokyoToday();return inPeriod(d,t)&&opensOn(d.period_note,t);}
+function isNow(d,t){t=t||tokyoToday();if(d._venueVerified)return inPeriod(d,t);return inPeriod(d,t)&&opensOn(d.period_note,t);}
 function isSoon(d,t){t=t||tokyoToday();return !!(d._rs&&!inPeriod(d,t)&&d._rs.some(function(r){return t<r[0];}));}
 function nextStart(d,t){return d._rs.find(function(r){return t<r[0];})[0];}
 function noteMayExtend(note,start,end){
@@ -197,7 +203,7 @@ function card(d,t){var f=!!favs[favKey(d)];
   '<button type="button" class="star'+(f?" on":"")+'" data-fav="'+d._id+'" aria-label="お気に入り" aria-pressed="'+f+'">'+(f?"★":"☆")+'</button>'+
   '<div class="n">'+esc(d.name)+'</div><div class="a">📍'+esc(d.area)+'<span class="g">'+esc(d.genre)+(d.kind?'・'+esc(d.kind):'')+'</span>'+(d.baby_ok?'<span class="bb">👶赤ちゃんOK</span>':'')+(d.rain_ok?'<span class="rb">☔雨の日OK</span>':'')+'</div>'+
   '<div class="d">'+esc(d.desc)+'</div>'+
-  (d.period?'<div class="p">🗓 '+esc(d.period)+(isNow(d,t)?'<span class="now">開催中</span>':isSoon(d,t)?'<span class="soon">これから(あと'+daysTo(nextStart(d,t),t)+'日)</span>':isEnded(d,t)?'<span class="end">終了</span>':'')+'</div>':'')+
+  (d.period?'<div class="p">🗓 '+esc(d.period)+esc(d._extension)+(isNow(d,t)?'<span class="now">開催中</span>':isSoon(d,t)?'<span class="soon">これから(あと'+daysTo(nextStart(d,t),t)+'日)</span>':isEnded(d,t)?'<span class="end">終了</span>':'')+'</div>':'')+
   (d.venue?'<div class="v">🏛 '+esc(d.venue)+'</div>':'')+
   (d.age?'<div class="v">👶 対象: '+esc(d.age)+'</div>':'')+
   (d.reservation?'<div class="v">🎟 '+esc(d.reservation)+'</div>':'')+

@@ -19,7 +19,7 @@ import urllib.request
 from zoneinfo import ZoneInfo
 
 JST = ZoneInfo('Asia/Tokyo')
-COLLECT_MODEL = 'gpt-6.2-sol'
+COLLECT_MODEL = 'gpt-6.3-astra'
 COLLECT_EFFORT = 'high'
 LEGACY_COLLECT_MODEL = 'claude-opus-5-5'
 SESSION_ID = re.compile(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}')

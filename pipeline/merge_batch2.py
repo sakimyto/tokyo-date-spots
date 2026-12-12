@@ -11,7 +11,8 @@ exec(open('batch4_engei.py',encoding='utf-8').read().replace("exec(open('batch2_
 exec(open('batch5_weekly.py',encoding='utf-8').read())
 exec(open('batch6_weekly.py',encoding='utf-8').read())
 exec(open('batch7_weekly.py',encoding='utf-8').read())
-ALL=ROWS+ROWS2+ROWS3+ROWS4+ROWS5+ROWS6+ROWS7
+exec(open('batch8_weekly.py',encoding='utf-8').read())
+ALL=ROWS+ROWS2+ROWS3+ROWS4+ROWS5+ROWS6+ROWS7+ROWS8
 FIELDS=['genre','name','area','desc','url','period','url_status','url_note','period_note','trending','venue','reservation','age','baby_ok','baby','kind','rain_ok']
 BOOLS=('baby_ok','trending','rain_ok')
 manual=json.load(open('rain_manual.json',encoding='utf-8')) if os.path.exists('rain_manual.json') else {}

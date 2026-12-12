@@ -265,12 +265,23 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [stale], next_day)
                 self.assertEqual(report['removals'], [])
 
+    def test_pasela_extension_uses_the_listed_karaoke_venue(self):
+        path = ROOT / 'venue-schedules.json'
+        row = next(r['source'] for r in json.loads(path.read_text())
+                   if r['source']['name'] == 'パセラリゾーツ×「バイオハザード」30周年コラボ')
+        schedules = collection.load_venue_schedules(path)
+        self.assertEqual(collection.period_end(row['period']), dt.date(2026, 12, 7))
+        self.assertEqual(collection.listed_venue_end(row, schedules), dt.date(2027, 1, 31))
+        self.assertIsNone(collection.listed_venue_end({**row, 'venue': 'モンハン酒場'}, schedules))
+
     def test_ticket_note_events_require_the_exact_official_schedule(self):
         path = ROOT / 'venue-schedules.json'
         records = json.loads(path.read_text())
         schedules = collection.load_venue_schedules(path)
         for prefix, last in [('宝塚歌劇 花組『エリザベート』', dt.date(2027, 2, 7)),
-                             ('ふわふわんだーシナモロールパーク', dt.date(2027, 1, 17))]:
+                             ('ふわふわんだーシナモロールパーク', dt.date(2027, 1, 17)),
+                             ('東京ディズニーシーのお正月2027', dt.date(2027, 1, 11)),
+                             ('冬のランチ＆ディナービュッフェ', dt.date(2027, 3, 11))]:
             with self.subTest(prefix=prefix):
                 row = next(r['source'] for r in records if r['source']['name'].startswith(prefix))
                 self.assertEqual(collection.listed_venue_end(row, schedules), last)
