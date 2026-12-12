@@ -130,7 +130,13 @@ function listedVenueRanges(d){
 D.forEach(function(d){
   d._rs=ranges(d.period,d.period_note);
   var verified=listedVenueRanges(d);
-  if(verified){d._rs=verified;d._venueVerified=true;}
+  if(verified){
+    if(verified.length===1&&d._rs&&d._rs.length===1&&+verified[0][0]===+d._rs[0][0]&&verified[0][1]>d._rs[0][1]){
+      var end=verified[0][1];
+      d._extension='（掲載会場は'+end.getFullYear()+'年'+(end.getMonth()+1)+'月'+end.getDate()+'日まで延長）';
+    }
+    d._rs=verified;d._venueVerified=true;
+  }
   if(verified===null)d._venueStale=true;
   d._r=d._rs&&[d._rs[0][0],new Date(Math.max.apply(null,d._rs.map(function(r){return +r[1];})))];
 });
@@ -197,7 +203,7 @@ function card(d,t){var f=!!favs[favKey(d)];
   '<button type="button" class="star'+(f?" on":"")+'" data-fav="'+d._id+'" aria-label="お気に入り" aria-pressed="'+f+'">'+(f?"★":"☆")+'</button>'+
   '<div class="n">'+esc(d.name)+'</div><div class="a">📍'+esc(d.area)+'<span class="g">'+esc(d.genre)+(d.kind?'・'+esc(d.kind):'')+'</span>'+(d.baby_ok?'<span class="bb">👶赤ちゃんOK</span>':'')+(d.rain_ok?'<span class="rb">☔雨の日OK</span>':'')+'</div>'+
   '<div class="d">'+esc(d.desc)+'</div>'+
-  (d.period?'<div class="p">🗓 '+esc(d.period)+(isNow(d,t)?'<span class="now">開催中</span>':isSoon(d,t)?'<span class="soon">これから(あと'+daysTo(nextStart(d,t),t)+'日)</span>':isEnded(d,t)?'<span class="end">終了</span>':'')+'</div>':'')+
+  (d.period?'<div class="p">🗓 '+esc(d.period)+esc(d._extension)+(isNow(d,t)?'<span class="now">開催中</span>':isSoon(d,t)?'<span class="soon">これから(あと'+daysTo(nextStart(d,t),t)+'日)</span>':isEnded(d,t)?'<span class="end">終了</span>':'')+'</div>':'')+
   (d.venue?'<div class="v">🏛 '+esc(d.venue)+'</div>':'')+
   (d.age?'<div class="v">👶 対象: '+esc(d.age)+'</div>':'')+
   (d.reservation?'<div class="v">🎟 '+esc(d.reservation)+'</div>':'')+

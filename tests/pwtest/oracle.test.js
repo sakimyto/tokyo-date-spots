@@ -281,3 +281,20 @@ test('東京一覧のバレエは掲載URLが変われば終了を保留する',
   assert.notEqual(mutant, calendar);
   assert.equal(check(mutant), 'true,true', '掲載URLを照合しない変種を検出する');
 });
+
+test('カードは掲載会場の延長期限と元の会期を併記し、照合が古ければ延長しない', () => {
+  const {html} = require('./oracle');
+  const code = html.slice(html.indexOf('function favKey('),html.indexOf('var st=')) +
+    html.slice(html.indexOf('function mapUrl('),html.indexOf('var cur='));
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  const row = schedules.find(s => s.source.name.startsWith('パセラリゾーツ×')).source;
+  const render = runInNewContext(code + 'date => D.map(d=>card(d,date))',
+    {D:[{...row},{...row,venue:'モンハン酒場'}], favs:{}});
+  for (const day of ['2026-12-11','2027-01-31','2027-02-01']) {
+    const [actual, stale] = render(new Date(day+'T12:00:00'));
+    assert.ok(actual.includes(row.period));
+    assert.match(actual, /掲載会場は2027年1月31日まで延長/);
+    assert.ok(actual.includes(day==='2027-02-01'?'class="end"':'class="now"'));
+    assert.doesNotMatch(stale, /まで延長/);
+  }
+});
