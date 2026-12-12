@@ -201,5 +201,23 @@
         "end": "2027-01-03"
       }
     ]
+  },
+  {
+    "source": {
+      "genre": "キャラクター・コラボイベント",
+      "name": "パセラリゾーツ×「バイオハザード」30周年コラボ",
+      "venue": "カラオケパセラ 秋葉原電気街店・上野公園前店・新宿靖国通り店・渋谷店・横浜関内店ほか",
+      "url": "https://paselabo.pasela.co.jp/",
+      "period": "2026年10月13日〜2026年12月7日",
+      "period_note": ""
+    },
+    "evidence": "https://paselabo.pasela.co.jp/collaboration/8646/",
+    "performances": [
+      {
+        "venue": "カラオケパセラ 秋葉原電気街店・上野公園前店・新宿靖国通り店・渋谷店・横浜関内店ほか",
+        "start": "2026-10-13",
+        "end": "2027-01-31"
+      }
+    ]
   }
 ]

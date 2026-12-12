@@ -265,6 +265,15 @@ MARK.update({'ended':'old', 'keep':'new'})
                 report = collection.validate([], [removal], [stale], next_day)
                 self.assertEqual(report['removals'], [])
 
+    def test_pasela_extension_uses_the_listed_karaoke_venue(self):
+        path = ROOT / 'venue-schedules.json'
+        row = next(r['source'] for r in json.loads(path.read_text())
+                   if r['source']['name'] == 'パセラリゾーツ×「バイオハザード」30周年コラボ')
+        schedules = collection.load_venue_schedules(path)
+        self.assertEqual(collection.period_end(row['period']), dt.date(2026, 12, 7))
+        self.assertEqual(collection.listed_venue_end(row, schedules), dt.date(2027, 1, 31))
+        self.assertIsNone(collection.listed_venue_end({**row, 'venue': 'モンハン酒場'}, schedules))
+
     def test_ticket_note_events_require_the_exact_official_schedule(self):
         path = ROOT / 'venue-schedules.json'
         records = json.loads(path.read_text())
