@@ -91,7 +91,7 @@ function phase(row, date) {
     : intervals(row.period, row.period_note);
   if (!ranges) return 'permanent';
   const now = Number(date.replaceAll('-', ''));
-  if (ranges.some(([s,e])=>s<=now&&now<=e)) return confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
+  if (ranges.some(([s,e])=>s<=now&&now<=e)) return scoped || confirmedOpen(row.period_note, date) ? 'now' : 'unknown';
   const end = Math.max(...ranges.map(r=>r[1]));
   if (now <= end) return 'soon';
   if (scoped) return 'ended';

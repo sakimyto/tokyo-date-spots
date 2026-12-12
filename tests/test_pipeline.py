@@ -279,7 +279,9 @@ MARK.update({'ended':'old', 'keep':'new'})
         records = json.loads(path.read_text())
         schedules = collection.load_venue_schedules(path)
         for prefix, last in [('宝塚歌劇 花組『エリザベート』', dt.date(2027, 2, 7)),
-                             ('ふわふわんだーシナモロールパーク', dt.date(2027, 1, 17))]:
+                             ('ふわふわんだーシナモロールパーク', dt.date(2027, 1, 17)),
+                             ('東京ディズニーシーのお正月2027', dt.date(2027, 1, 11)),
+                             ('冬のランチ＆ディナービュッフェ', dt.date(2027, 3, 11))]:
             with self.subTest(prefix=prefix):
                 row = next(r['source'] for r in records if r['source']['name'].startswith(prefix))
                 self.assertEqual(collection.listed_venue_end(row, schedules), last)

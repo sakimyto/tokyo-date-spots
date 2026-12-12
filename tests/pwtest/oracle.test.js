@@ -13,6 +13,29 @@ test('都県の略称と地名を使ったエリアも都県で絞り込める',
   }
 });
 
+test('休館・休演・部分営業を含む日程と最終翌日の終了を全日照合する', () => {
+  const {html} = require('./oracle');
+  const source = html.slice(html.indexOf('function ranges('), html.indexOf('function daysTo('));
+  const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);
+  for (const [title, start, end, closed] of [
+    ['カルト・ブランシュ 2026', '2026-12-01', '2026-12-27', ['2026-12-07','2026-12-14','2026-12-21']],
+    ['ミュージカル『FOUR MINUTES', '2026-12-07', '2026-12-27', ['2026-12-10','2026-12-16','2026-12-21']],
+    ['東京ディズニーシーのお正月2027', '2027-01-01', '2027-01-11', []],
+    ['冬のランチ＆ディナービュッフェ', '2026-12-11', '2027-03-11', ['2027-01-18']],
+  ]) {
+    const row = schedules.find(s => s.source.name.startsWith(title))?.source;
+    assert.ok(row, title);
+    const check = runInNewContext(source + 'day => [isNow(D[0], day),isEnded(D[0],day),isEnded(D[1],day)]',
+      {D: [{...row}, {...row,period_note:row.period_note + '。追加公演あり'}]});
+    const d = new Date(start + 'T12:00:00');
+    for (; d <= new Date(end + 'T12:00:00'); d.setDate(d.getDate()+1)) {
+      const iso = [d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-');
+      assert.deepEqual([...check(d)], [!closed.includes(iso),false,false], title+iso);
+    }
+    assert.deepEqual([...check(d)], [false,true,false], title);
+  }
+});
+
 test('指定上映日・公演日に限り開催中にする', () => {
   const {html} = require('./oracle');
   const schedules = JSON.parse(html.split('var venueSchedules=')[1].split(';\n')[0]);

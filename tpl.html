@@ -160,7 +160,7 @@ function tokyoToday(){
   return new Date(parts.year,parts.month-1,parts.day,12);
 }
 function inPeriod(d,t){return !!(d._rs&&d._rs.some(function(r){return r[0]<=t&&t<=r[1];}));}
-function isNow(d,t){t=t||tokyoToday();return inPeriod(d,t)&&opensOn(d.period_note,t);}
+function isNow(d,t){t=t||tokyoToday();if(d._venueVerified)return inPeriod(d,t);return inPeriod(d,t)&&opensOn(d.period_note,t);}
 function isSoon(d,t){t=t||tokyoToday();return !!(d._rs&&!inPeriod(d,t)&&d._rs.some(function(r){return t<r[0];}));}
 function nextStart(d,t){return d._rs.find(function(r){return t<r[0];})[0];}
 function noteMayExtend(note,start,end){
