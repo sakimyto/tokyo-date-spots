@@ -14,6 +14,7 @@ WEEKDAY_GROUP = r'[月火水木金土日祝][月火水木金土日祝曜]*'
 WEEKDAY_SUFFIX = re.compile(rf'{WEEKDAY_GROUP}(?:[・〜～~]{WEEKDAY_GROUP})*(?:開催|限定|のみ)?')
 CLOCK = r'(?:[01]?\d|2[0-3]):[0-5]\d'
 HOURS_ONLY = re.compile(rf'{CLOCK}(?:\s*[〜～~]\s*{CLOCK})?')
+HOUR_RANGE = re.compile(rf'({CLOCK})\s*[〜～~]\s*({CLOCK})')
 POSSIBLE_EXTRA_RUN = re.compile(
     r'別途|次回|追加(?:の)?(?:開催|日程|会期|公演|上映)|延長|再(?:開|公演|上映)|日(?:に)?も(?:開催|公演|上映)|(?:開催|公演|上映)予定'
 )
@@ -33,6 +34,14 @@ def canonical_url(url):
     return urlunsplit((parsed.scheme.lower(), parsed.netloc.lower(), parsed.path.rstrip('/'), '', ''))
 
 
+def same_day_hours(suffix):
+    match = HOUR_RANGE.fullmatch(suffix)
+    if not match:
+        return False
+    start, end = (tuple(map(int, clock.split(':'))) for clock in match.groups())
+    return start < end
+
+
 def period_intervals(text, note=''):
     intervals = []
     year = None
@@ -46,11 +55,13 @@ def period_intervals(text, note=''):
             tail = WEEKDAY_ANNOTATION.sub('', part[first.end():]).strip()
             last = re.match(r'([〜～~・])\s*(?:(\d{4})年)?(?:(\d{1,2})月)?(\d{1,2})日', tail)
             if last:
-                # 曜日だけなら会期は延びない。追加開催などの未対応の末尾は終了の根拠にしない。
+                # 曜日と同日内の時間帯だけを許す。日をまたぐ可能性があれば保留する。
                 suffix = tail[last.end():].strip()
-                if suffix and not WEEKDAY_SUFFIX.fullmatch(suffix):
-                    return None
                 separator, yy, mm, dd = last.groups()
+                if suffix and not WEEKDAY_SUFFIX.fullmatch(suffix) and not (
+                    separator != '・' and same_day_hours(suffix)
+                ):
+                    return None
                 end = dt.date(int(yy or year), int(mm or first[2]), int(dd))
                 if not yy and end < start:
                     end = end.replace(year=year + 1)
