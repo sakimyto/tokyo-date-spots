@@ -167,7 +167,7 @@ def additional_worktrees(repo):
                command(['git', 'worktree', 'list', '--porcelain'], repo).splitlines()) - 1
 
 
-def prepare_checkout(repo, date, site=False):
+def prepare_checkout(repo, date, site=False, *, retry_collection=False):
     worktree, branch = checkout_target(date, site)
     if worktree.exists():
         actual = command(['git', 'branch', '--show-current'], worktree)
@@ -181,8 +181,13 @@ def prepare_checkout(repo, date, site=False):
     command(['git', 'fetch', 'origin', 'main'], repo)
     existing = command(['git', 'for-each-ref', '--format=%(objectname)', f'refs/heads/{branch}'], repo)
     if existing:
-        if existing != command(['git', 'rev-parse', 'origin/main'], repo):
-            raise RuntimeError('同名の作業branchに独自commitがある。上書きしない')
+        base = command(['git', 'rev-parse', 'origin/main'], repo)
+        if existing != base:
+            if not retry_collection:
+                raise RuntimeError('同名の作業branchがorigin/mainと不一致。上書きしない')
+            # ここでは元のHEADを復元するだけ。未送信・cleanの検査と更新はvalidate_retry_baseで行う。
+            if command(['git', 'rev-list', '-1', f'{base}..{existing}'], repo):
+                raise RuntimeError('同名の作業branchに独自commitがある。上書きしない')
         command(['git', 'worktree', 'add', str(worktree), branch], repo)
     else:
         command(['git', 'worktree', 'add', '-b', branch, str(worktree), 'origin/main'], repo)
@@ -192,12 +197,12 @@ def prepare_checkout(repo, date, site=False):
     return worktree
 
 
-def prepare_worktree(config, date):
-    return prepare_checkout(Path(config['repo']), date)
+def prepare_worktree(config, date, *, retry_collection=False):
+    return prepare_checkout(Path(config['repo']), date, retry_collection=retry_collection)
 
 
-def prepare_site_worktree(config, date):
-    return prepare_checkout(Path(config['site_repo']), date, site=True)
+def prepare_site_worktree(config, date, *, retry_collection=False):
+    return prepare_checkout(Path(config['site_repo']), date, site=True, retry_collection=retry_collection)
 
 
 def cleanup_worktrees(config, date):
@@ -598,7 +603,11 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
     if unsettled and (not resume or set(unsettled) != {key}):
         raise RuntimeError('未完了の週がある。receipt照合後に--resumeで再開する')
     scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
-    if retry_collection and scratch.exists() and any(scratch.iterdir()):
+    # 片方だけ復元した状態からの手動再開でも、収集前の照合を省かない。
+    recheck_base = retry_collection or (
+        resume and previous.get('auto_retried') and previous.get('phase') == 'prepare'
+        and 'collection' not in previous)
+    if recheck_base and scratch.exists() and any(scratch.iterdir()):
         raise RuntimeError('収集再開のスクラッチに既存の証跡がある。再照合が必要')
     scratch.mkdir(parents=True, exist_ok=True)
     run = previous or {'status': 'pending', 'phase': 'prepare', 'attempts': 0}
@@ -617,9 +626,9 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
         if resume and run['phase'] == 'publish':
             raise RuntimeError('公開の適用結果不明。PR/CI/本番のreceiptを親担当が確定するまで再送しない')
         phase('prepare')
-        worktree = prepare_worktree(config, date)
-        site_worktree = prepare_site_worktree(config, date)
-        if retry_collection:
+        worktree = prepare_worktree(config, date, retry_collection=retry_collection)
+        site_worktree = prepare_site_worktree(config, date, retry_collection=retry_collection)
+        if recheck_base:
             validate_retry_base(config, worktree, site_worktree)
         values = {'date': key, 'worktree': worktree, 'scratch': scratch,
                   'attempt': run['attempts'], 'site_worktree': site_worktree}
