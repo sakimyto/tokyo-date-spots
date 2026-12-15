@@ -61,20 +61,34 @@ class CanonicalTests(unittest.TestCase):
         canonical_tag = f'<link rel="canonical" href="{CANONICAL_URL}">'
         og_url_tag = f'<meta property="og:url" content="{CANONICAL_URL}">'
         variants = [
-            ('missing_canonical', template.replace(canonical_tag, '')),
-            ('duplicate_canonical', template.replace(canonical_tag, f'{canonical_tag}\n{canonical_tag}')),
+            ('missing_canonical', template.replace(canonical_tag, ''), 'canonical='),
+            (
+                'duplicate_canonical',
+                template.replace(canonical_tag, f'{canonical_tag}\n{canonical_tag}'),
+                'canonical=',
+            ),
             (
                 'self_github_io_canonical',
                 template.replace(
                     canonical_tag,
                     '<link rel="canonical" href="https://sakimyto.github.io/tokyo-date-spots/">',
                 ),
+                'canonical=',
             ),
-            ('missing_og_url', template.replace(og_url_tag, '')),
-            ('missing_visible_link', template.replace(f'href="{CANONICAL_URL}"', 'href="https://example.invalid/"')),
+            ('missing_og_url', template.replace(og_url_tag, ''), 'og:url='),
+            (
+                'duplicate_og_url',
+                template.replace(og_url_tag, f'{og_url_tag}\n{og_url_tag}'),
+                'og:url=',
+            ),
+            (
+                'missing_visible_link',
+                template.replace(f'<a href="{CANONICAL_URL}">', '<a href="https://example.invalid/">'),
+                'visible anchor href=',
+            ),
         ]
-        for label, broken_html in variants:
-            with self.subTest(variant=label), self.assertRaises(AssertionError):
+        for label, broken_html, expected_msg in variants:
+            with self.subTest(variant=label), self.assertRaisesRegex(AssertionError, expected_msg):
                 assert_canonical_odekake(broken_html)
 
 
