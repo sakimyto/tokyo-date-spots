@@ -10,7 +10,7 @@
 
 ## 移管検討の記録（2026-11-24時点）
 
-tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca へ、二重に動かさずに移すための手順。Orca の後に Codex・Claude・t3code など別の実行器へ移すときも同じ手順を使う。依頼は本人の 2026-11-24 の指示「のこりもorcaにうつそう」（受付は bot sakimytocom）。形は sakimyto/sakimytocom の `docs/automation-handoff.md` と sakimyto/sakimemo の PR #642 にそろえた。
+tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca へ、二重に動かさずに移すための手順。Orca の後に Codex・Claude・t3code など別の実行器へ移すときも同じ手順を使う。依頼は本人の 2026-11-24 の指示「のこりもorcaにうつそう」（受付は bot sakimytocom）。形はサイト本体（非公開リポジトリ）の引き継ぎ手順と全PJ台帳の PR #642 にそろえた。
 
 この文書と [ops/automation/manifest.json](../ops/automation/manifest.json) を作った時点では、どの登録も止めていない・変えていない・新しく作っていない。処理の手動実行もしていない。観測は 2026-11-24 08:05 JST ごろのもので、登録の稼働を保証する値ではない。
 
@@ -20,7 +20,7 @@ tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca
 - 指示の入口は [ops/automation/odekake-weekly.prompt.md](../ops/automation/odekake-weekly.prompt.md)。中身はスクリプトなので、入口は「launchd と同じ環境で実行コピーを1回呼び、終わりを待って報告する」だけの薄いものにした。
 - 実行の契約は [.loop/weekly.md](../.loop/weekly.md)、導入・停止・再開は [automation/README.md](../automation/README.md)、公開は [PUBLISH.md](../PUBLISH.md)。これらを複製しない。
 - `desiredStatus` は期待する状態、`observedStatus` は `observedAt` 時点の観測である。登録を変えたら、同じ変更で manifest を直す。
-- sakimemo の全PJ台帳では AL-366（移管先 launchd）、AL-146（移管元 Grok 9-05-bot）、DUP-47。この repo には依頼台帳がない。台帳の更新は受付担当が行う。
+- 全PJ台帳では AL-366（移管先 launchd）、AL-146（移管元 Grok 9-05-bot）、DUP-47。この repo には依頼台帳がない。台帳の更新は受付担当が行う。
 
 ## 一覧（2026-11-24 の観測）
 
@@ -112,7 +112,7 @@ stateDiagram-v2
 `--precheck` には、印のファイルが**ある**ときだけ0を返すコマンドを絶対パスで入れる。
 
 ```sh
-test -f /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
+test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
 ```
 
 印が無い・パスを誤った・作業フォルダの片付けで消えた、のどれでも本体は動かない。印を置くことを S3 への遷移そのものにする。印のパスは manifest の `runner.enableMarker` に書き足す。
@@ -142,11 +142,11 @@ S3 の前に、次の記述を Orca 前提に直す PR を出す（merge は S2 
 ### 1. 新を無効のまま作る（S0→S1）
 
 ```sh
-mkdir -p /Users/sakimyto/_pjsc/_work/orca-automation-enable
+mkdir -p $HOME/_pjsc/_work/orca-automation-enable
 orca automations create --name "tokyo-date-spots｜金曜09:05｜おでかけ週次更新" \
   --trigger "5 9 * * 5" --timezone Asia/Tokyo --disabled \
-  --provider claude --workspace path:/Users/sakimyto/_pjsc/tokyo-date-spots \
-  --precheck "test -f /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled" \
+  --provider claude --workspace path:$HOME/_pjsc/tokyo-date-spots \
+  --precheck "test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled" \
   --missed-run-grace-minutes 1 \
   --prompt "origin/main の ops/automation/odekake-weekly.prompt.md を読み、その指示に従って実行する"
 orca automations show <id>
@@ -175,7 +175,7 @@ orca automations show <id>
 
 ### 4. 新を有効にする（S2→S3）
 
-1. `touch /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled`
+1. `touch $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled`
 2. `orca automations edit <id> --enabled`、`orca automations show <id>` で `enabled: true` を読み戻す。
 3. manifest の `runner.enableMarker` に印のパスを書く。
 
@@ -188,7 +188,7 @@ orca automations show <id>
 | 旧が動いていない | `launchctl print gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly` | 見つからない |
 | 新が1回だけ動いた | `orca automations runs --id <id>` | 当日の実行が1件（`skipped_precheck` でない） |
 | 状態が1回分だけ進んだ | `state.json` の `runs["YYYY-MM-DD"]` | 行が1つ、`attempts` が 1、status が `published` か `no-change` |
-| 公開が1回だけ | 東京は `gh pr list -R sakimyto/tokyo-date-spots --state all --head sakimyto/weekly-YYYYMMDD`。サイトは branch 名が工程の中で決まるので、`state.json` の `receipt.site_pr` と、`gh pr list -R sakimyto/sakimytocom --state all --search "created:YYYY-MM-DD"` の当日の PR を突き合わせる | 各 repo に当週の PR が1つで、receipt の PR と同じ |
+| 公開が1回だけ | 東京は `gh pr list -R sakimyto/tokyo-date-spots --state all --head sakimyto/weekly-YYYYMMDD`。サイトは branch 名が工程の中で決まるので、`state.json` の `receipt.site_pr` と、`gh pr list -R <サイト本体（非公開リポジトリ）> --state all --search "created:YYYY-MM-DD"` の当日の PR を突き合わせる | 各 repo に当週の PR が1つで、receipt の PR と同じ |
 | 公開内容が一致 | `state.json` の `verified_rows` と RESULT.md | 公開 JSON・サイト API との全行一致の記録がある |
 
 `attempts` が2以上、PR が2つ以上、旧と新の両方に実行記録がある、のどれかなら二重実行として扱い、戻し方の手順に入る。確かめるまで launchd の plist は消さない。最後に manifest の `runner.current` を `orca` に、`handoff.status` を `done` にする（`done` は本人が完了と言ってから）。
