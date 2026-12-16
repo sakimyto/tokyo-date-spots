@@ -188,7 +188,7 @@ orca automations show <id>
 | 旧が動いていない | `launchctl print gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly` | 見つからない |
 | 新が1回だけ動いた | `orca automations runs --id <id>` | 当日の実行が1件（`skipped_precheck` でない） |
 | 状態が1回分だけ進んだ | `state.json` の `runs["YYYY-MM-DD"]` | 行が1つ、`attempts` が 1、status が `published` か `no-change` |
-| 公開が1回だけ | 東京は `gh pr list -R sakimyto/tokyo-date-spots --state all --head sakimyto/weekly-YYYYMMDD`。サイトは branch 名が工程の中で決まるので、`state.json` の `receipt.site_pr` と、`gh pr list -R sakimyto/sakimytocom --state all --search "created:YYYY-MM-DD"` の当日の PR を突き合わせる | 各 repo に当週の PR が1つで、receipt の PR と同じ |
+| 公開が1回だけ | 東京は `gh pr list -R sakimyto/tokyo-date-spots --state all --head sakimyto/weekly-YYYYMMDD`。サイトは branch 名が工程の中で決まるので、`state.json` の `receipt.site_pr` と、`gh pr list -R <サイト本体（非公開リポジトリ）> --state all --search "created:YYYY-MM-DD"` の当日の PR を突き合わせる | 各 repo に当週の PR が1つで、receipt の PR と同じ |
 | 公開内容が一致 | `state.json` の `verified_rows` と RESULT.md | 公開 JSON・サイト API との全行一致の記録がある |
 
 `attempts` が2以上、PR が2つ以上、旧と新の両方に実行記録がある、のどれかなら二重実行として扱い、戻し方の手順に入る。確かめるまで launchd の plist は消さない。最後に manifest の `runner.current` を `orca` に、`handoff.status` を `done` にする（`done` は本人が完了と言ってから）。

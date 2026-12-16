@@ -52,7 +52,7 @@
         "origin/main の spots.json（採用済みデータ）",
         "当週の公式情報（CodexのネイティブライブWeb検索）",
         "~/.codex/automation-state/tokyo-date-spots-weekly/config.json（CLI の場所と repo の場所。秘密情報は持たない）",
-        "sakimyto/sakimytocom の checkout（サイト側の当週 worktree の作成元）"
+        "サイト本体（非公開リポジトリ）の checkout（サイト側の当週 worktree の作成元）"
       ],
       "outputs": [
         "tokyo-date-spots の PR と main への通常 merge（spots.json・spots.csv・index.html）と GitHub Pages",
