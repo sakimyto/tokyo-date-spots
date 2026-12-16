@@ -73,7 +73,7 @@
       "humanDecisions": [
         "11/20 の回は 2026-11-24 に本人が見送りを決め（Orca item 36）、同日 08:41 JST に state.json の行を abandoned へ移した。未確定の行は0件。docs/automation-handoff.md の「11/20 の回の扱い」。",
         "週次登録は旧launchdからMacのT3へ移管済み。元の時刻、実行コピー、state、公開範囲を維持する。",
-        "旧 Grok routine 9-05-bot（sakimemo AL-146）の停止は 2026-11-13 の依頼元報告だけで、この Mac から実設定を確かめられない。",
+        "旧 Grok routine 9-05-bot（全PJ台帳 AL-146）の停止は 2026-11-13 の依頼元報告だけで、この Mac から実設定を確かめられない。",
         "11/27分は本人の決定で見送り、12/4から再開。公開は既存承認の範囲で、検査後にPR・必須CI・merge・配備照合まで自動実行する。"
       ],
       "ledgerIds": [

@@ -10,7 +10,7 @@
 
 ## 移管検討の記録（2026-11-24時点）
 
-tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca へ、二重に動かさずに移すための手順。Orca の後に Codex・Claude・t3code など別の実行器へ移すときも同じ手順を使う。依頼は本人の 2026-11-24 の指示「のこりもorcaにうつそう」（受付は bot sakimytocom）。形は sakimyto/sakimytocom の `docs/automation-handoff.md` と sakimyto/sakimemo の PR #642 にそろえた。
+tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca へ、二重に動かさずに移すための手順。Orca の後に Codex・Claude・t3code など別の実行器へ移すときも同じ手順を使う。依頼は本人の 2026-11-24 の指示「のこりもorcaにうつそう」（受付は bot sakimytocom）。形はサイト本体（非公開リポジトリ）の引き継ぎ手順と全PJ台帳の PR #642 にそろえた。
 
 この文書と [ops/automation/manifest.json](../ops/automation/manifest.json) を作った時点では、どの登録も止めていない・変えていない・新しく作っていない。処理の手動実行もしていない。観測は 2026-11-24 08:05 JST ごろのもので、登録の稼働を保証する値ではない。
 
@@ -20,7 +20,7 @@ tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca
 - 指示の入口は [ops/automation/odekake-weekly.prompt.md](../ops/automation/odekake-weekly.prompt.md)。中身はスクリプトなので、入口は「launchd と同じ環境で実行コピーを1回呼び、終わりを待って報告する」だけの薄いものにした。
 - 実行の契約は [.loop/weekly.md](../.loop/weekly.md)、導入・停止・再開は [automation/README.md](../automation/README.md)、公開は [PUBLISH.md](../PUBLISH.md)。これらを複製しない。
 - `desiredStatus` は期待する状態、`observedStatus` は `observedAt` 時点の観測である。登録を変えたら、同じ変更で manifest を直す。
-- sakimemo の全PJ台帳では AL-366（移管先 launchd）、AL-146（移管元 Grok 9-05-bot）、DUP-47。この repo には依頼台帳がない。台帳の更新は受付担当が行う。
+- 全PJ台帳では AL-366（移管先 launchd）、AL-146（移管元 Grok 9-05-bot）、DUP-47。この repo には依頼台帳がない。台帳の更新は受付担当が行う。
 
 ## 一覧（2026-11-24 の観測）
 
@@ -112,7 +112,7 @@ stateDiagram-v2
 `--precheck` には、印のファイルが**ある**ときだけ0を返すコマンドを絶対パスで入れる。
 
 ```sh
-test -f /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
+test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
 ```
 
 印が無い・パスを誤った・作業フォルダの片付けで消えた、のどれでも本体は動かない。印を置くことを S3 への遷移そのものにする。印のパスは manifest の `runner.enableMarker` に書き足す。
@@ -142,11 +142,11 @@ S3 の前に、次の記述を Orca 前提に直す PR を出す（merge は S2 
 ### 1. 新を無効のまま作る（S0→S1）
 
 ```sh
-mkdir -p /Users/sakimyto/_pjsc/_work/orca-automation-enable
+mkdir -p $HOME/_pjsc/_work/orca-automation-enable
 orca automations create --name "tokyo-date-spots｜金曜09:05｜おでかけ週次更新" \
   --trigger "5 9 * * 5" --timezone Asia/Tokyo --disabled \
-  --provider claude --workspace path:/Users/sakimyto/_pjsc/tokyo-date-spots \
-  --precheck "test -f /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled" \
+  --provider claude --workspace path:$HOME/_pjsc/tokyo-date-spots \
+  --precheck "test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled" \
   --missed-run-grace-minutes 1 \
   --prompt "origin/main の ops/automation/odekake-weekly.prompt.md を読み、その指示に従って実行する"
 orca automations show <id>
@@ -175,7 +175,7 @@ orca automations show <id>
 
 ### 4. 新を有効にする（S2→S3）
 
-1. `touch /Users/sakimyto/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled`
+1. `touch $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled`
 2. `orca automations edit <id> --enabled`、`orca automations show <id>` で `enabled: true` を読み戻す。
 3. manifest の `runner.enableMarker` に印のパスを書く。
 
