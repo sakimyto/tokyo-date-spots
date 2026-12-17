@@ -64,8 +64,8 @@
         "~/.codex/automation-state/tokyo-date-spots-weekly/RESULT.md",
         "~/.codex/automation-state/tokyo-date-spots-weekly/run.lock",
         "~/.codex/automation-state/tokyo-date-spots-weekly/STOP",
-        "~/_pjsc/_work/date-spots-weekly-YYYYMMDD/",
-        "~/_pjsc/_wt/tokyo-date-spots-weekly-YYYYMMDD/ と ~/_pjsc/_wt/sakimytocom-odekake-weekly-YYYYMMDD/"
+        "<workspace>/_work/date-spots-weekly-YYYYMMDD/",
+        "<workspace>/_wt/tokyo-date-spots-weekly-YYYYMMDD/ と <workspace>/_wt/sakimytocom-odekake-weekly-YYYYMMDD/"
       ],
       "dedup": "JST日付ごとのstateとflockで二重実行を防ぐ。公開済み・変更なしは再実行せず、片付けが残った場合だけ片付けを再試行する。非0、lock競合、STOP、未確定はsettleしない。",
       "stopConditions": "STOP、未確定週、lock競合、対象外時刻、入力不正・モデル不一致・有効追加30件未満、CLIの失敗・timeout、独立確認の不承認、公開照合や片付けの失敗。切替前に予約済みの429だけ単発再開可。CodexのCLI異常で自動再予約しない。",

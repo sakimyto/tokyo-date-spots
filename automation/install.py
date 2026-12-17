@@ -14,26 +14,41 @@ import sys
 
 LABEL = 'com.sakimyto.tokyo-date-spots-weekly'
 SOURCE = Path(__file__).resolve().parent
+REPO = SOURCE.parent
 TARGET = Path.home() / '.codex/automation-state/tokyo-date-spots-weekly'
 
 
-def definition(python, target=TARGET):
+def workspace_root(config=None):
+    if config and config.get('workspace_root'):
+        return Path(config['workspace_root']).resolve()
+    if config and config.get('repo'):
+        parent = Path(config['repo']).resolve().parent
+        return parent.parent if parent.name == '_wt' else parent
+    if os.environ.get('ODEKAKE_WORKSPACE_ROOT'):
+        return Path(os.environ['ODEKAKE_WORKSPACE_ROOT']).resolve()
+    parent = REPO.parent
+    return parent.parent if parent.name == '_wt' else parent
+
+
+def definition(python, target=TARGET, workspace=None):
+    ws = Path(workspace) if workspace is not None else workspace_root()
     return {'Label': LABEL, 'ProgramArguments': [python, str(target / 'weekly.py')],
             'WorkingDirectory': str(target), 'RunAtLoad': False,
             'StartCalendarInterval': {'Weekday': 5, 'Hour': 9, 'Minute': 5},
             'StandardOutPath': str(target / 'launchd.out.log'),
             'StandardErrorPath': str(target / 'launchd.err.log'),
             'EnvironmentVariables': {'TZ': 'Asia/Tokyo',
-                'TMPDIR': str(Path.home() / '_pjsc/_work/date-spots-automation-tmp'),
+                'TMPDIR': str(ws / '_work/date-spots-automation-tmp'),
                 'PATH': ':'.join([str(Path.home() / '.bun/bin'), str(Path.home() / '.local/bin'),
                     str(Path.home() / '.nvm/versions/node/v22.22.0/bin'), '/opt/homebrew/bin', '/usr/bin', '/bin'])}}
 
 
 def install_copy(args):
     TARGET.mkdir(parents=True, exist_ok=True)
-    (Path.home() / '_pjsc/_work/date-spots-automation-tmp').mkdir(parents=True, exist_ok=True)
-    config = {'repo': str(Path.home() / '_pjsc/tokyo-date-spots'),
-              'site_repo': str(Path.home() / '_pjsc/sakimytocom'),
+    ws = workspace_root()
+    (ws / '_work/date-spots-automation-tmp').mkdir(parents=True, exist_ok=True)
+    config = {'repo': str(REPO),
+              'site_repo': str(ws / 'sakimytocom'),
               'node': shutil.which('node') or '/opt/homebrew/bin/node',
               'delegate': str(Path.home() / '.codex/skills/curumi-codex-delegate/scripts/delegate-task.mjs'),
               'codex': shutil.which('codex') or str(Path.home() / '.bun/bin/codex')}
@@ -82,7 +97,7 @@ def pending_collection_safe(runs, date, unsettled):
     if not weekly['quota_retry'](runs[day], date):
         return False
     config = json.loads((TARGET / 'config.json').read_text())
-    scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / f'date-spots-weekly-{date:%Y%m%d}'
+    scratch = Path(config.get('scratch_root') or (workspace_root(config) / '_work')) / f'date-spots-weekly-{date:%Y%m%d}'
     return scratch.is_dir() and not any(scratch.iterdir())
 
 

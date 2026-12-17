@@ -2,7 +2,7 @@
 
 `weekly.py`が1週分を直列に実行する。正本はこのディレクトリと[実行契約](../.loop/weekly.md)。金曜09:05 JSTの起動元はMacのT3 Code。旧LaunchAgent `com.sakimyto.tokyo-date-spots-weekly` は停止し、退避したplistは実行引数と環境を保つためだけに使う。Macがスリープ・停止中の起動時刻を厳密には保証しない。
 
-実行コピー・config・state・lock・RESULTは`~/.codex/automation-state/tokyo-date-spots-weekly/`。worktreeは`~/_pjsc/_wt`、収集・検査のスクラッチは`~/_pjsc/_work/date-spots-weekly-YYYYMMDD`。主checkoutはfetchと読み取りにだけ使う。Grokの9-05-botは変更しない。
+実行コピー・config・state・lock・RESULTは`~/.codex/automation-state/tokyo-date-spots-weekly/`。worktreeはワークスペース配下の `_wt`、収集・検査のスクラッチは `_work/date-spots-weekly-YYYYMMDD`（`config.json` で設定可）。主checkoutはfetchと読み取りにだけ使う。Grokの9-05-botは変更しない。
 
 ## 導入と確認
 

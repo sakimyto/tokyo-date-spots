@@ -7,7 +7,7 @@ const {withBrowser} = require('./browser');
 const {data, html, today, select, futureDate} = require('./oracle');
 
 withBrowser(async browser => {
-  const base = path.join(os.homedir(), '_pjsc/_work/date-spots-migrate-1113');
+  const base = path.join(os.tmpdir(), 'date-spots-mutations');
   fs.mkdirSync(base, {recursive: true});
   const scratch = fs.mkdtempSync(path.join(base, 'ui-mutations-'));
   const detected = [];

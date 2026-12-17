@@ -6,8 +6,9 @@ T3 Codeの定期登録が参照する入口。金曜09:05 JSTにMacで実行す�
 2. 次を1回実行し、終了を待つ。
 
    ```sh
-   python3 "$HOME/_pjsc/_work/t3-plist-runner/run_plist_job.py" \
-     "$HOME/_pjsc/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist"
+   WORKSPACE_ROOT="${WORKSPACE_ROOT:-$(cd "$(git rev-parse --show-toplevel)/.." && pwd)}"
+   python3 "$WORKSPACE_ROOT/_work/t3-plist-runner/run_plist_job.py" \
+     "$WORKSPACE_ROOT/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist"
    ```
 
 3. 元の対象日付・起動の終了コード・JSONの `date`、`status`、`thread_action` を保持する。起動と、同日を指定した `python3 "$HOME/.codex/automation-state/tokyo-date-spots-weekly/weekly.py" --check-completion YYYY-MM-DD` の両方でexit 0・同日・`thread_action=settle` を確認し、未解決の検査・人の判断待ちがなければ `t3_thread_organize(action="settle")` を呼んでから結果を短く報告する。これは収集・公開を再実行せず、lock下で `state.json` と `RESULT.md` を照合する。`NO_REPLY` は、この呼び出しで予定された無処理で、exit 0かつ読戻しが同日 `status=not-due`・`thread_action=settle` のときだけ正常完了として閉じる。空出力、失敗を `NO_REPLY` に言い換えたもの、別日の成功では閉じない。
@@ -26,7 +27,11 @@ from pathlib import Path
 import plistlib
 import sys
 
-p = Path.home() / '_pjsc/_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist'
+import subprocess
+
+top = Path(subprocess.check_output(['git', 'rev-parse', '--show-toplevel'], text=True).strip())
+workspace = Path(os.environ.get('WORKSPACE_ROOT') or (top.parent.parent if top.parent.name == '_wt' else top.parent))
+p = workspace / '_archive/automation-cleanup-20261130/LaunchAgents-t3-migrated/com.sakimyto.tokyo-date-spots-weekly.plist'
 job = plistlib.loads(p.read_bytes())
 args = job['ProgramArguments']
 env = {k: v for k, v in os.environ.items()

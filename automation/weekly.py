@@ -137,11 +137,49 @@ def verify_public(worktree):
     return len(expected)
 
 
-def validate_publish(worktree, implementation, result):
+GITHUB_REMOTE_RE = re.compile(r'^(?:https://github\.com/|git@github\.com:)([\w.-]+/[\w.-]+?)(?:\.git)?$')
+
+
+def workspace_root(config=None, repo=None):
+    if config and config.get('workspace_root'):
+        return Path(config['workspace_root']).resolve()
+    if config and config.get('repo'):
+        parent = Path(config['repo']).resolve().parent
+        return parent.parent if parent.name == '_wt' else parent
+    if repo is not None:
+        parent = Path(repo).resolve().parent
+        return parent.parent if parent.name == '_wt' else parent
+    if os.environ.get('ODEKAKE_WORKSPACE_ROOT'):
+        return Path(os.environ['ODEKAKE_WORKSPACE_ROOT']).resolve()
+    parent = Path(__file__).resolve().parents[2]
+    return parent.parent if parent.name == '_wt' else parent
+
+
+def github_slug(repo_path):
+    url = command(['git', 'remote', 'get-url', 'origin'], Path(repo_path))
+    match = GITHUB_REMOTE_RE.fullmatch(url)
+    if not match:
+        raise RuntimeError('GitHub origin URL を解決できない')
+    return match[1]
+
+
+def resolve_site_repository(config):
+    if config and config.get('site_github_repo'):
+        slug = str(config['site_github_repo'])
+        if not re.fullmatch(r'[\w.-]+/[\w.-]+', slug):
+            raise RuntimeError('公開先サイトリポジトリ指定が不正')
+        return slug
+    if config and config.get('site_repo'):
+        return github_slug(config['site_repo'])
+    raise RuntimeError('公開先サイトリポジトリが未設定')
+
+
+def validate_publish(worktree, implementation, result, *, config=None, site_repository=None):
     # The publisher's flags alone do not establish that GitHub merged the approved heads.
     if result['status'] != 'published' or result['pages_match'] is not True or result['site_match'] is not True:
         raise RuntimeError('公開結果を全て確認できなかった。receipt照合が必要')
-    for prefix, repository in (('tokyo', 'sakimyto/tokyo-date-spots'), ('site', 'nandarona-inc/sakimytocom')):
+    target_site = site_repository or resolve_site_repository(config)
+    for prefix, repository in (('tokyo', 'sakimyto/tokyo-date-spots'), ('site', target_site)):
         pr = re.fullmatch(r'https://github\.com/' + re.escape(repository) + r'/pull/([1-9]\d*)',
                           result[prefix + '_pr'])
         merge_sha = result[prefix + '_commit']
@@ -155,11 +193,12 @@ def validate_publish(worktree, implementation, result):
             raise RuntimeError('GitHubの承認HEAD・merge・公開receiptが不一致')
 
 
-def checkout_target(date, site=False):
+def checkout_target(date, site=False, worktree_root=None):
     suffix = date.strftime('%Y%m%d')
     prefix = 'sakimytocom-odekake-weekly-' if site else 'tokyo-date-spots-weekly-'
     branch = 'sakimyto/odekake-weekly-' if site else 'sakimyto/weekly-'
-    return Path.home() / '_pjsc/_wt' / (prefix + suffix), branch + suffix
+    base = Path(worktree_root) if worktree_root is not None else workspace_root() / '_wt'
+    return base / (prefix + suffix), branch + suffix
 
 
 def additional_worktrees(repo):
@@ -167,8 +206,9 @@ def additional_worktrees(repo):
                command(['git', 'worktree', 'list', '--porcelain'], repo).splitlines()) - 1
 
 
-def prepare_checkout(repo, date, site=False, *, retry_collection=False):
-    worktree, branch = checkout_target(date, site)
+def prepare_checkout(repo, date, site=False, *, retry_collection=False, worktree_root=None):
+    target_root = Path(worktree_root) if worktree_root is not None else Path(repo).resolve().parent / '_wt'
+    worktree, branch = checkout_target(date, site, worktree_root=target_root)
     if worktree.exists():
         actual = command(['git', 'branch', '--show-current'], worktree)
         def common(path):
@@ -198,18 +238,21 @@ def prepare_checkout(repo, date, site=False, *, retry_collection=False):
 
 
 def prepare_worktree(config, date, *, retry_collection=False):
-    return prepare_checkout(Path(config['repo']), date, retry_collection=retry_collection)
+    return prepare_checkout(Path(config['repo']), date, retry_collection=retry_collection, worktree_root=config.get('worktree_root'))
 
 
 def prepare_site_worktree(config, date, *, retry_collection=False):
-    return prepare_checkout(Path(config['site_repo']), date, site=True, retry_collection=retry_collection)
+    return prepare_checkout(Path(config['site_repo']), date, site=True, retry_collection=retry_collection, worktree_root=config.get('worktree_root'))
 
 
 def cleanup_worktrees(config, date):
     warnings = []
     for key, is_site in (('repo', False), ('site_repo', True)):
-        path, branch = checkout_target(date, site=is_site)
-        if key not in config or not path.exists():
+        if key not in config:
+            continue
+        wt_root = config.get('worktree_root') or Path(config[key]).resolve().parent / '_wt'
+        path, branch = checkout_target(date, site=is_site, worktree_root=wt_root)
+        if not path.exists():
             continue
         try:
             if command(['git', 'branch', '--show-current'], path) != branch or not clean(path):
@@ -431,9 +474,9 @@ def codex(config, root, phase, worktree, scratch, values, schema):
             (out / name).unlink(missing_ok=True)
 
 
-def validate_heads(worktree, result):
+def validate_heads(worktree, result, worktree_root=None):
     site = Path(result['site_worktree']).resolve()
-    allowed = Path.home() / '_pjsc/_wt'
+    allowed = Path(worktree_root).resolve() if worktree_root is not None else Path(worktree).resolve().parent
     expected_site = 'sakimytocom-odekake-weekly-' + worktree.name.removeprefix('tokyo-date-spots-weekly-')
     if site.parent != allowed or site.name != expected_site:
         raise RuntimeError('サイトworktreeの境界違反')
@@ -602,7 +645,7 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
     unsettled = {day for day, run in state['runs'].items() if unresolved(run)}
     if unsettled and (not resume or set(unsettled) != {key}):
         raise RuntimeError('未完了の週がある。receipt照合後に--resumeで再開する')
-    scratch = Path(config.get('scratch_root', Path.home() / '_pjsc/_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
+    scratch = Path(config.get('scratch_root') or (workspace_root(config=config) / '_work')) / ('date-spots-weekly-' + date.strftime('%Y%m%d'))
     # 片方だけ復元した状態からの手動再開でも、収集前の照合を省かない。
     recheck_base = retry_collection or (
         resume and previous.get('auto_retried') and previous.get('phase') == 'prepare'
@@ -660,11 +703,11 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
             implementation = codex(config, root, 'implement', worktree, scratch, values, IMPLEMENT_SCHEMA)
             if implementation['status'] != 'ready':
                 raise RuntimeError('実装・品質ゲートが未完了。公開しない')
-            validate_heads(worktree, implementation)
+            validate_heads(worktree, implementation, worktree_root=config.get('worktree_root'))
             run['implementation'] = implementation
         implementation = run['implementation']
         values.update(implementation)
-        validate_heads(worktree, implementation)
+        validate_heads(worktree, implementation, worktree_root=config.get('worktree_root'))
         if 'quality' not in run:
             phase('quality')
             run['quality'] = run_quality(worktree, site_worktree, scratch, implementation)
@@ -679,14 +722,14 @@ def tick(root, config, date, resume=False, retry_collection=False, now=None):
         review = run['review']
         if review.get('approved') is not True or review.get('findings') != [] or any(review.get(k) != implementation[k] for k in ('tokyo_head', 'site_head')):
             raise RuntimeError('保存済みレビューの承認またはHEADが不一致。公開しない')
-        validate_heads(worktree, implementation)
+        validate_heads(worktree, implementation, worktree_root=config.get('worktree_root'))
         validate_collection(scratch, run['collection_source_head'])
         validate_quality(scratch, implementation, run['quality'])
         phase('publish')
         result = codex(config, root, 'publish', worktree, scratch, values, PUBLISH_SCHEMA)
         run['receipt'] = result
         save(state_path, state)
-        validate_publish(worktree, implementation, result)
+        validate_publish(worktree, implementation, result, config=config)
         run['verified_rows'] = verify_public(worktree)
         run.update(status='published', phase='done', receipt=result, cleanup_pending=True)
         state['last_seen'] = key
@@ -716,7 +759,8 @@ def preflight(root, config, date):
     slots = {}
     for key, is_site in (('repo', False), ('site_repo', True)):
         repo = Path(config[key])
-        path, branch = checkout_target(date, is_site)
+        wt_root = config.get('worktree_root') or repo.resolve().parent / '_wt'
+        path, branch = checkout_target(date, is_site, worktree_root=wt_root)
         count = additional_worktrees(repo)
         if count >= 5 and not path.exists():
             raise RuntimeError('新しい週のworktree枠がない')

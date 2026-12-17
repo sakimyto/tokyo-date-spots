@@ -14,7 +14,7 @@ import unittest
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = Path.home() / '_pjsc/_work/date-spots-migrate-1113'
+SCRATCH = Path(tempfile.gettempdir()).resolve() / 'date-spots-tests'
 spec = importlib.util.spec_from_file_location('weekly', ROOT / 'automation/weekly.py')
 weekly = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(weekly)
@@ -104,7 +104,7 @@ class AutomationTests(unittest.TestCase):
             run['verified_rows'] = 778
             run['receipt'] = dict(status='published', summary='778件照合', pages_match=True, site_match=True,
                                   tokyo_pr='https://github.com/sakimyto/tokyo-date-spots/pull/14',
-                                  site_pr='https://github.com/nandarona-inc/sakimytocom/pull/551')
+                                  site_pr='https://github.com/example-org/site-repo/pull/551')
         return run
 
     def finished_result(self, run):
@@ -434,27 +434,43 @@ class AutomationTests(unittest.TestCase):
 
     def test_merged_receipt_cannot_substitute_repository_or_head(self):
         implementation = {'tokyo_head': 'a'*40, 'site_head': 'b'*40}
+        site_repo = 'example-org/site-repo'
         result = dict(status='published', pages_match=True, site_match=True,
                       tokyo_pr='https://github.com/sakimyto/tokyo-date-spots/pull/10',
-                      site_pr='https://github.com/nandarona-inc/sakimytocom/pull/20',
+                      site_pr=f'https://github.com/{site_repo}/pull/20',
                       tokyo_commit='c'*40, site_commit='d'*40)
         replies = [
             dict(merged=True, merge_commit_sha=result[f'{prefix}_commit'],
                  head={'sha': implementation[f'{prefix}_head']}, base={'ref': 'main', 'repo': {'full_name': repo}})
-            for prefix, repo in [('tokyo', 'sakimyto/tokyo-date-spots'), ('site', 'nandarona-inc/sakimytocom')]
+            for prefix, repo in [('tokyo', 'sakimyto/tokyo-date-spots'), ('site', site_repo)]
         ]
         with patch.object(weekly, 'command', side_effect=map(json.dumps, replies)):
-            weekly.validate_publish(ROOT, implementation, result)
-        for field, invalid in [('tokyo_pr', 'https://github.com/nandarona-inc/sakimytocom/pull/10'),
+            weekly.validate_publish(ROOT, implementation, result, site_repository=site_repo)
+        for field, invalid in [('tokyo_pr', f'https://github.com/{site_repo}/pull/10'),
                                ('pages_match', False), ('tokyo_commit', 'short')]:
             with self.subTest(field=field), patch.object(weekly, 'command') as command:
                 with self.assertRaises(RuntimeError):
-                    weekly.validate_publish(ROOT, implementation, dict(result, **{field: invalid}))
+                    weekly.validate_publish(ROOT, implementation, dict(result, **{field: invalid}), site_repository=site_repo)
                 command.assert_not_called()
         replies[1]['head']['sha'] = 'e'*40
         with patch.object(weekly, 'command', side_effect=map(json.dumps, replies)):
             with self.assertRaisesRegex(RuntimeError, '承認HEAD'):
-                weekly.validate_publish(ROOT, implementation, result)
+                weekly.validate_publish(ROOT, implementation, result, site_repository=site_repo)
+        with self.assertRaisesRegex(RuntimeError, '公開先サイトリポジトリが未設定'):
+            weekly.validate_publish(ROOT, implementation, result)
+
+    def test_resolve_site_repository_parses_origin_and_fails_closed(self):
+        for remote in ('https://github.com/example-org/site-repo.git',
+                       'https://github.com/example-org/site-repo',
+                       'git@github.com:example-org/site-repo.git'):
+            with self.subTest(remote=remote), patch.object(weekly, 'command', return_value=remote):
+                self.assertEqual(weekly.resolve_site_repository({'site_repo': str(self.root)}), 'example-org/site-repo')
+        with patch.object(weekly, 'command', return_value='https://gitlab.com/example-org/site-repo.git'):
+            with self.assertRaisesRegex(RuntimeError, 'GitHub origin URL'):
+                weekly.resolve_site_repository({'site_repo': str(self.root)})
+        self.assertEqual(weekly.resolve_site_repository({'site_github_repo': 'example-org/site-repo'}), 'example-org/site-repo')
+        with self.assertRaisesRegex(RuntimeError, '公開先サイトリポジトリ指定が不正'):
+            weekly.resolve_site_repository({'site_github_repo': 'not valid/repo!'})
 
     def test_approved_run_publishes_once_and_releases_weekly_slots(self):
         impl = dict(status='ready', summary='test', tokyo_head='t', site_head='s', site_worktree=str(ROOT))
@@ -471,7 +487,7 @@ class AutomationTests(unittest.TestCase):
             self.assertEqual(weekly.thread_outcome(self.root, DATE, 'published')['thread_action'], 'settle')
             self.assertEqual(weekly.tick(self.root, self.config, DATE), 'duplicate')
             self.assertEqual([call.args[2] for call in codex.call_args_list], ['implement','review','publish'])
-            remote.assert_called_once_with(ROOT, impl, receipt)
+            remote.assert_called_once_with(ROOT, impl, receipt, config=self.config)
             cleanup.assert_called_once_with(self.config, DATE)
         state = json.loads((self.root / 'state.json').read_text())
         self.assertEqual(state['runs'][DATE.isoformat()]['verified_rows'], 30)

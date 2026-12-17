@@ -42,13 +42,13 @@ tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca
 根拠:
 
 1. `state.json` の `runs["2026-11-20"]` は `needs-reconciliation`・phase `implement`・`collection: {accepted: 34, removals: 29}`。収集（Claude Opus 5.5）と機械検査（有効追加34件、30件以上）は通っている。
-2. 共有 runner の receipt（`~/_pjsc/_work/date-spots-weekly-20261120/tokyo-weekly-2026-11-20-implement-1/result.json`）は `exit_code: 1`、09:17:08〜09:17:13 の5秒、`changed_files: []`。
+2. 共有 runner の receipt（`<workspace>/_work/date-spots-weekly-20261120/tokyo-weekly-2026-11-20-implement-1/result.json`）は `exit_code: 1`、09:17:08〜09:17:13 の5秒、`changed_files: []`。
 3. 同じ session_id の Codex の会話記録（`~/.codex/sessions/2026/11/20/rollout-2026-11-20T09-17-10-01a1f650-71d9-76b0-84d1-ad495c892920.jsonl`）の `task_complete` が `error.codex_error_info: usage_limit_exceeded`、limit は `premium`、モデル `gpt-6.2-sol`、解除予定 2026-11-23 13:42。
 4. `weekly.py` は子 CLI の失敗をすべて「CLI exit=1。認証・検査・権限の確認が必要」と書くので、RESULT.md と state には理由が残らなかった。runner の `run.log` は工程の終わりに消える。
 
 **回復: 確認済み（新しい観測）。** 2026-11-23 17:22 JST から 2026-11-24 07:58 JST まで、同じ `gpt-6.2-sol` の Codex の会話（新しい順に確かめた9件）がエラーなしで `task_complete` に達した。11-24 07:56 の会話の `rate_limits` は `codex` の週の枠で3%。予定時刻が過ぎたことではなく、この実行の記録で回復を判断した。本人の操作は要らない。
 
-**副作用: なし。** 実装の工程は何も書いていない。push・PR・公開は起きていない。当週の worktree `~/_pjsc/_wt/tokyo-date-spots-weekly-20261120` はすでに無い（誰が外したかは未確認）。branch `sakimyto/weekly-20261120` はローカルに残っており、commit は origin/main（fcce7e1）と同じで、独自の commit はない。リモートには push されていない。
+**副作用: なし。** 実装の工程は何も書いていない。push・PR・公開は起きていない。当週の worktree `<workspace>/_wt/tokyo-date-spots-weekly-20261120` はすでに無い（誰が外したかは未確認）。branch `sakimyto/weekly-20261120` はローカルに残っており、commit は origin/main（fcce7e1）と同じで、独自の commit はない。リモートには push されていない。
 
 ### 11/20 の回の扱い（本人の判断）
 
@@ -59,7 +59,7 @@ tokyo-date-spots の定期処理を、いまの実行器（launchd）から Orca
 | 案 | すること | 注意 |
 | --- | --- | --- |
 | A 見送る（推奨） | 11/20 の収集は1週前のもので、会期の短い催しは終わっている。11/20 は適用しないと決め、11/27 から新しく始める | いまの `weekly.py` には「見送り」の状態がない。`published`・`no-change` と偽って書かない。親担当が、実行中が無いことを確かめてから `state.json` の `runs["2026-11-20"]` を取り除き、同じ内容に理由と日時を足して最上位の `abandoned["2026-11-20"]` へ移す（`weekly.py` と `install.py` は `runs` だけを見るので、`abandoned` は記録として残る）。改修案1を入れた後なら、そのコマンドを使う |
-| B 再開する | 親担当が `git -C ~/_pjsc/tokyo-date-spots worktree add ~/_pjsc/_wt/tokyo-date-spots-weekly-20261120 sakimyto/weekly-20261120`（`-b` なし）で残っている branch に worktree を付け直し、`weekly.py --resume 2026-11-20` を実行する | worktree を付け直さずに再開すると、`prepare_worktree` の `git worktree add -b` が exit 255 で止まる（下の再現）。branch は消さない。1週前の収集をそのまま公開することになる |
+| B 再開する | 親担当が `git -C "$WORKSPACE_ROOT/tokyo-date-spots" worktree add "$WORKSPACE_ROOT/_wt/tokyo-date-spots-weekly-20261120" sakimyto/weekly-20261120`（`-b` なし）で残っている branch に worktree を付け直し、`weekly.py --resume 2026-11-20` を実行する | worktree を付け直さずに再開すると、`prepare_worktree` の `git worktree add -b` が exit 255 で止まる（下の再現）。branch は消さない。1週前の収集をそのまま公開することになる |
 
 再現（2026-11-24、スクラッチの使い捨て repo と state のコピー。本物の state・repo には触れていない）:
 
@@ -112,7 +112,7 @@ stateDiagram-v2
 `--precheck` には、印のファイルが**ある**ときだけ0を返すコマンドを絶対パスで入れる。
 
 ```sh
-test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
+test -f "$WORKSPACE_ROOT/_work/orca-automation-enable/odekake-weekly.enabled"
 ```
 
 印が無い・パスを誤った・作業フォルダの片付けで消えた、のどれでも本体は動かない。印を置くことを S3 への遷移そのものにする。印のパスは manifest の `runner.enableMarker` に書き足す。
@@ -124,7 +124,7 @@ test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled
 1. 11/20 の回を決め、`state.json` に未確定の行がない（上の「11/20 の回の扱い」）。
 2. launchd で少なくとも1回、自動の回が最後まで終わっている（`published` か `no-change`）。この処理はまだ自動で成功したことがないので、実行器の問題と処理の問題を分けるため。
 3. sakimytocom の weekly-search-growth・security-knowledge-weekly の Orca への引き継ぎが終わっている（外部へ公開する処理を最後に回す。sakimytocom の引き継ぎ順でも odekake-weekly は最後）。
-4. 入口の `env -i` は、plist の3つの変数（PATH・TMPDIR・TZ）と HOME・USER・LOGNAME だけを渡す。launchd が自動で与える変数と完全に同じかは確かめていない。そのため S3 の前に、同じ `env -i` で読み取りだけのコマンドを確かめる: `git -C ~/_pjsc/tokyo-date-spots ls-remote origin HEAD`、`git -C ~/_pjsc/sakimytocom ls-remote origin HEAD`、`gh auth status`、`claude --version`、`codex --version`。両 repo の origin は HTTPS（2026-11-24 確認）なので SSH agent は要らない。push の認証は公開の工程で初めて使われ、そこでの失敗は再開できないので、この確認を省かない。
+4. 入口の `env -i` は、plist の3つの変数（PATH・TMPDIR・TZ）と HOME・USER・LOGNAME だけを渡す。launchd が自動で与える変数と完全に同じかは確かめていない。そのため S3 の前に、同じ `env -i` で読み取りだけのコマンドを確かめる: `git -C "$WORKSPACE_ROOT/tokyo-date-spots" ls-remote origin HEAD`、`git -C "$WORKSPACE_ROOT/sakimytocom" ls-remote origin HEAD`、`gh auth status`、`claude --version`、`codex --version`。両 repo の origin は HTTPS（2026-11-24 確認）なので SSH agent は要らない。push の認証は公開の工程で初めて使われ、そこでの失敗は再開できないので、この確認を省かない。
 5. Orca の会話が、切り離して起動したプロセスを最大約4時間15分見届けられることを確かめた（会話の終わりや timeout で子プロセスが kill されない）。odekake とは無関係な、`sleep` だけをする使い捨ての登録で試せる。確かめられなければ launchd に残す。
 
 S3 に入った直後（旧は止まっている）の金曜以外の日に、`orca automations run <id>` で入口を1回動かしてよい。`weekly.py` は金曜以外の日には何もせず exit 0 になるので、入口の手順1〜6（launchd 不在の判定、state の読み取り、hash の比較、`env -i` での起動、終わりの確認、報告）が通るかを確かめられる。`env -i` で会話の環境変数（`CURUMI_CODEX_DELEGATION_DEPTH`・Claude Code のセッション変数など）を渡さないことも、ここで `orca.err.log` が空であることから確かめる。
@@ -142,11 +142,11 @@ S3 の前に、次の記述を Orca 前提に直す PR を出す（merge は S2 
 ### 1. 新を無効のまま作る（S0→S1）
 
 ```sh
-mkdir -p $HOME/_pjsc/_work/orca-automation-enable
+mkdir -p "$WORKSPACE_ROOT/_work/orca-automation-enable"
 orca automations create --name "tokyo-date-spots｜金曜09:05｜おでかけ週次更新" \
   --trigger "5 9 * * 5" --timezone Asia/Tokyo --disabled \
-  --provider claude --workspace path:$HOME/_pjsc/tokyo-date-spots \
-  --precheck "test -f $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled" \
+  --provider claude --workspace "path:$WORKSPACE_ROOT/tokyo-date-spots" \
+  --precheck "test -f $WORKSPACE_ROOT/_work/orca-automation-enable/odekake-weekly.enabled" \
   --missed-run-grace-minutes 1 \
   --prompt "origin/main の ops/automation/odekake-weekly.prompt.md を読み、その指示に従って実行する"
 orca automations show <id>
@@ -175,7 +175,7 @@ orca automations show <id>
 
 ### 4. 新を有効にする（S2→S3）
 
-1. `touch $HOME/_pjsc/_work/orca-automation-enable/odekake-weekly.enabled`
+1. `touch "$WORKSPACE_ROOT/_work/orca-automation-enable/odekake-weekly.enabled"`
 2. `orca automations edit <id> --enabled`、`orca automations show <id>` で `enabled: true` を読み戻す。
 3. manifest の `runner.enableMarker` に印のパスを書く。
 

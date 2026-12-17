@@ -11,7 +11,7 @@ import tempfile
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
-SCRATCH = Path.home() / '_pjsc/_work/date-spots-migrate-1113'
+SCRATCH = Path(tempfile.gettempdir()).resolve() / 'date-spots-tests'
 
 
 def load_module(name):

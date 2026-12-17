@@ -2,7 +2,19 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const {chromium} = require('playwright-core');
-const BASE = path.join(os.homedir(), '_pjsc/_work/ai-browser');
+function resolveBrowserBase() {
+  if (process.env.AI_BROWSER_ROOT) return path.resolve(process.env.AI_BROWSER_ROOT);
+  let cursor = path.resolve(__dirname);
+  while (true) {
+    const candidate = path.join(cursor, '_work', 'ai-browser');
+    if (fs.existsSync(candidate)) return candidate;
+    const parent = path.dirname(cursor);
+    if (parent === cursor) break;
+    cursor = parent;
+  }
+  return path.join(os.tmpdir(), 'ai-browser');
+}
+const BASE = resolveBrowserBase();
 
 function executable() {
   if (process.env.CHROME_PATH) {
