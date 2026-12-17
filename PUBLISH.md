@@ -4,7 +4,7 @@
 
 ## 作業場所
 
-主checkout `~/_pjsc/tokyo-date-spots`は直接編集しない。週次の作業は`~/_pjsc/_wt/`、スクラッチは`~/_pjsc/_work/`を使う。2026-11-13の作業場所は`~/_pjsc/_wt/tokyo-date-spots-weekly-20261113`。移管元は11月6日更新済みの838行版。
+主checkout（`$WORKSPACE_ROOT/tokyo-date-spots`）は直接編集しない。週次の作業は `$WORKSPACE_ROOT/_wt/`、スクラッチは `$WORKSPACE_ROOT/_work/` を使う。2026-11-13の作業場所は `$WORKSPACE_ROOT/_wt/tokyo-date-spots-weekly-20261113`。移管元は11月6日更新済みの838行版。
 
 ## 再構築
 
@@ -12,7 +12,8 @@
 
 ```bash
 weekly_date="$(TZ=Asia/Tokyo date +%F)"
-python3 pipeline/rebuild.py --date "$weekly_date" --output "$HOME/_pjsc/_work/date-spots-rebuild-$weekly_date"
+WORKSPACE_ROOT="${WORKSPACE_ROOT:-$(cd .. && pwd)}"
+python3 pipeline/rebuild.py --date "$weekly_date" --output "$WORKSPACE_ROOT/_work/date-spots-rebuild-$weekly_date"
 ```
 
 実行順は`merge_collab.py`、`merge_buffet.py`、`merge_miniature.py`、`merge_baby.py`、`merge_batch2.py`、`apply_rain.py`、ルートの`build.py`、`sync_csv.py`。**build.pyはCSVを再生成しない。必ず最後にsync_csv.pyを実行する。** 再mergeによる終了行の復活を防ぐため、終了したイベントは該当ソースと最終JSONの両方から外す。映画公開日・開業日だけの記述、常設は終了とみなさない。
@@ -28,7 +29,7 @@ pnpm test
 pnpm run live
 ```
 
-Playwrightは固定版を使い、AI専用Chrome for Testingをheadlessで起動する。既定のブラウザ配置は`~/_pjsc/_work/ai-browser/browsers/`。`CHROME_PATH`を使う場合も、この配下の専用バイナリを指定する。通常のChromeや既存セッションに接続しない。作成したページとプロセスは成功・失敗時とも閉じる。検証用プロファイルと一時ファイルも片付ける。スクリーンショットは通常生成しない。
+Playwrightは固定版を使い、AI専用Chrome for Testingをheadlessで起動する。既定のブラウザ配置は `$WORKSPACE_ROOT/_work/ai-browser/browsers/`（`AI_BROWSER_ROOT` でも指定可）。`CHROME_PATH`を使う場合も、この配下の専用バイナリを指定する。通常のChromeや既存セッションに接続しない。作成したページとプロセスは成功・失敗時とも閉じる。検証用プロファイルと一時ファイルも片付ける。スクリーンショットは通常生成しない。
 
 期待件数と行集合はルートの`spots.json`から算出する。`TEST_DATE=YYYY-MM-DD`、`SPOTS_ROOT=/絶対パス`で時計と検査対象を指定できる。標準時計は公開HTMLの最終更新日（JST）。未来の終了非表示も検査する。
 
