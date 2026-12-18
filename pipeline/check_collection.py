@@ -122,6 +122,11 @@ def period_end(text, note=''):
         if not note or note == f'終了が近い({end.month}/{end.day}まで)':
             return end
         return None
+    # Variable weekdays bound the end without establishing which days are active.
+    if re.fullmatch(r'\d{4}年\d{1,2}月\d{1,2}日[〜～~]\d{4}年\d{1,2}月\d{1,2}日\s+[月火水木金土日祝]+\(日により異なる\)', text):
+        if note.strip() not in ('', '開催日は公式で要確認'):
+            return None
+        text = text.removesuffix('(日により異なる)')
     bounds = period_bounds(text, note)
     return bounds[1] if bounds and not note_may_extend(note, *bounds) else None
 

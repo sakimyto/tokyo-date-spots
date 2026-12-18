@@ -58,6 +58,20 @@ def candidate(index=0):
 
 
 class CollectionTests(unittest.TestCase):
+    def test_variable_weekdays_only_confirm_expiry(self):
+        period = '2026年9月4日〜2026年12月13日 金土日祝(日により異なる)'
+        row = dict(candidate(), period=period, period_note='開催日は公式で要確認')
+        removal = dict(row, reason='会期終了')
+        for day in (12, 13, 14):
+            result = collection.validate([], [removal], [row], dt.date(2026, 12, day))
+            self.assertEqual(result['removals'], [removal] if day == 14 else [])
+        self.assertIsNone(collection.period_phase(period, dt.date(2026, 12, 12)))
+        for note in ('12月13日、同月20日に開催', '12月13日から20日まで開催'):
+            self.assertIsNone(collection.period_end(period, note))
+        self.assertIsNone(collection.period_end(period, '12月20日にも開催'))
+        self.assertIsNone(collection.period_end(period + ' 延長予定'))
+        self.assertIsNone(collection.period_end(period.replace('金土日祝', '')))
+
     def test_dated_range_with_same_day_hours(self):
         period = '2026年11月25日〜12月6日 18:00〜20:30'
         row = dict(candidate(), period=period)
