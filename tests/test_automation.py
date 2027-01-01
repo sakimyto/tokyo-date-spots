@@ -312,6 +312,37 @@ class AutomationTests(unittest.TestCase):
             {'type': terminal, 'usage': {'output_tokens': tokens}},
         ]))
 
+    def test_codex_search_in_exec_requires_matched_calls_and_search_evidence(self):
+        thread, turn, done = self.exec_events(searched=False).splitlines()
+        call = {'id': 'item_0', 'type': 'tool_call', 'tool': 'exec'}
+        begin = {'type': 'item.started', 'item': call}
+        end = {'type': 'item.completed', 'item': call}
+        search = {'type': 'item.completed', 'item': {'id': 'item_1', 'type': 'web_search'}}
+
+        def events(*items):
+            return '\n'.join([thread, turn, *map(json.dumps, items), done])
+
+        extra = dict(call, id='item_2')
+        output = events(begin, search, end, dict(begin, item=extra), dict(end, item=extra))
+        self.assertEqual(weekly.collection_turn(output), ('b0007d81-d235-4bd1-acd9-a500f52e4590', 125))
+        for items in (
+            (begin, end), (search, begin, end), (begin, search), (search, end),
+            (begin, search, dict(end, item=extra)), (begin, begin, search, end),
+            (begin, dict(begin, item=extra), search, dict(end, item=extra)),
+            (begin, search, end, begin, end), (begin, search, dict(end, item=dict(call, tool='shell'))),
+            (begin, search, dict(end, item=dict(call, command='untrusted'))),
+            (begin, dict(search, type='item.started'), end),
+        ):
+            with self.subTest(items=items), self.assertRaises(ValueError):
+                weekly.collection_turn(events(*items))
+        for invalid_id in ('', '  ', 1, None, []):
+            invalid = dict(call, id=invalid_id)
+            with self.subTest(invalid_id=invalid_id), self.assertRaises(ValueError):
+                weekly.collection_turn(events(dict(begin, item=invalid), search, dict(end, item=invalid)))
+        for tool in ('command_execution', 'mcp_tool_call', 'collab_tool_call', 'file_change', 'error', 'unknown'):
+            with self.subTest(tool=tool), self.assertRaises(ValueError):
+                weekly.collection_turn(events(begin, search, dict(search, item={'type': tool}), end))
+
     def test_codex_collection_keeps_read_only_and_binds_success_to_source(self):
         def fake(args, cwd, text, **kwargs):
             self.assertEqual(args[0], 'fake-codex')

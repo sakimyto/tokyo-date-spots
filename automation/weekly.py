@@ -287,6 +287,9 @@ def collect_input(worktree):
 
 def collection_turn(output):
     start, count, completed, searched = None, 0, False, False
+    exec_ids = set()
+    active_exec = None
+    wrapped_search = False
     for line in output.splitlines():
         event = json.loads(line)
         kind = event.get('type') if isinstance(event, dict) else None
@@ -297,11 +300,29 @@ def collection_turn(output):
         elif kind == 'turn.started' and start and count == 0:
             count = 1
         elif kind in ('item.started', 'item.updated', 'item.completed') and count == 1:
-            item_kind = event.get('item', {}).get('type')
+            item = event.get('item', {})
+            item_kind = item.get('type')
+            if item_kind == 'tool_call':
+                call_id = item.get('id')
+                if (set(item) != {'id', 'type', 'tool'} or item['tool'] != 'exec'
+                        or not isinstance(call_id, str) or not call_id.strip()):
+                    raise ValueError('unexpected collection tool call')
+                if kind == 'item.started' and active_exec is None and call_id not in exec_ids:
+                    exec_ids.add(call_id)
+                    active_exec = call_id
+                elif kind == 'item.completed' and call_id == active_exec:
+                    active_exec = None
+                else:
+                    raise ValueError('unmatched collection tool call')
+                continue
             if item_kind not in ('agent_message', 'reasoning', 'web_search', 'todo_list'):
                 raise ValueError('unexpected collection tool')
-            searched |= (kind == 'item.completed' and item_kind == 'web_search')
+            if kind == 'item.completed' and item_kind == 'web_search':
+                searched = True
+                wrapped_search |= active_exec is not None
         elif kind == 'turn.completed' and count == 1:
+            if active_exec is not None or (exec_ids and not wrapped_search):
+                raise ValueError('incomplete collection search evidence')
             tokens = event.get('usage', {}).get('output_tokens')
             if type(tokens) is not int or tokens <= 0:
                 raise ValueError('missing output tokens')
@@ -333,9 +354,12 @@ def collect(config, worktree, scratch, text):
         output = command(args, cwd, text + '\n\n公開データ（JSON）\n' + collect_input(worktree), timeout=3600, env=env)
         try:
             session, tokens = collection_turn(output)
+        except (ValueError, AttributeError) as error:
+            raise RuntimeError('Codexの収集イベント・完了証跡が不正') from error
+        try:
             packet = json.loads(response.read_text())
-        except (OSError, ValueError, AttributeError) as error:
-            raise RuntimeError('Codexの収集応答・完了証跡が不正') from error
+        except (OSError, ValueError) as error:
+            raise RuntimeError('Codexの収集応答ファイルが欠落またはJSON不正') from error
     if (not isinstance(packet, dict) or set(packet) != {'additions', 'removals', 'notes'}
             or not isinstance(packet['notes'], str) or not all(isinstance(packet[key], list) for key in ('additions', 'removals'))):
         raise RuntimeError('収集の構造化出力が不正')
