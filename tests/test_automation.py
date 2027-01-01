@@ -328,12 +328,17 @@ class AutomationTests(unittest.TestCase):
         for items in (
             (begin, end), (search, begin, end), (begin, search), (search, end),
             (begin, search, dict(end, item=extra)), (begin, begin, search, end),
+            (begin, dict(begin, item=extra), search, dict(end, item=extra)),
             (begin, search, end, begin, end), (begin, search, dict(end, item=dict(call, tool='shell'))),
             (begin, search, dict(end, item=dict(call, command='untrusted'))),
             (begin, dict(search, type='item.started'), end),
         ):
             with self.subTest(items=items), self.assertRaises(ValueError):
                 weekly.collection_turn(events(*items))
+        for invalid_id in ('', '  ', 1, None, []):
+            invalid = dict(call, id=invalid_id)
+            with self.subTest(invalid_id=invalid_id), self.assertRaises(ValueError):
+                weekly.collection_turn(events(dict(begin, item=invalid), search, dict(end, item=invalid)))
         for tool in ('command_execution', 'mcp_tool_call', 'collab_tool_call', 'file_change', 'error', 'unknown'):
             with self.subTest(tool=tool), self.assertRaises(ValueError):
                 weekly.collection_turn(events(begin, search, dict(search, item={'type': tool}), end))
