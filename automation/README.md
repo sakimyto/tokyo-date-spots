@@ -17,6 +17,8 @@ launchctl print "gui/$(id -u)/com.sakimyto.tokyo-date-spots-weekly"
 
 収集はCodex CLIに `gpt-6.3-astra` / high を明示し、read-only・ネイティブのライブWeb検索で構造化データを取得する。既存の公開データだけを入力し、シェル・ユーザー設定由来のMCP・プラグイン・追加AIは使わない。CLIが正常終了し、ライブ検索の完了イベントと正の出力トークンを記録し、必須のschema応答を返した場合だけ収集成立とする。候補0件・除外0件はRESULT.mdに「変更なし」とだけ書く。新規の有効候補30件未満は適用・pushしない。
 
+収集CLIが `tool_call` を出す場合は、`exec` の開始と完了を同じIDで照合し、その間に少なくとも1件の `web_search` 完了を必要とする。検索を直接返す形式も引き続き受け付ける。シェル、MCP、追加AI、未知の操作や未完了の呼び出しを含む場合は収集を止める。
+
 Codexの実装・確認・公開は別セッションで順に行い、追加AI起動は禁止する。モデル・reasoningは既存の選択を使う。実装・公開はworktree操作・通常GitHub公開・既存hook・配備確認を要するためCLIの`danger-full-access`を使い、確認は`read-only`にする。`dangerously-bypass-*`やhook回避は使わない。理由は本人が依頼したローカルMacでの週次公開、範囲はこの2repositoryの週次更新、期限は定期処理の停止まで、承認者はsakimyto、承認日は2026-11-13。これは新しいログイン・権限・課金・秘密・外部通知の承認ではない。
 
 ## 停止と再開
